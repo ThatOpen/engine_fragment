@@ -1,3 +1,4 @@
+import { MultiThreadingRequestClass } from "../model/model-types";
 import { Cloned } from "./cloned";
 import { Connection } from "./connection";
 import { ThreadHandler } from "./connection-handlers";
@@ -172,19 +173,16 @@ export class FragmentsConnection extends Connection {
     return super.fetch(input, content);
   }
 
-  // A worker's request can arrive after its model was disposed and the worker
-  // terminated. fetchConnection would start a new worker only to deliver the
-  // reply; that worker throws on a request id it never sent and is never
-  // terminated. Nobody waits for the reply, so drop it.
-  protected override async manageOutput(input: any) {
-    if (!this._data.getThread(input.modelId)) return;
-    await super.manageOutput(input);
-  }
-
   protected override async fetchConnection(input: any): Promise<MessagePort> {
     const thread = this._data.getAndCheckThread(input.modelId);
     if (thread) {
       return this._data.getPort(thread);
+    }
+    // Only CREATE_MODEL assigns a thread, and only disposing the model
+    // releases it. Any other request without one is for a model that isn't
+    // loaded, and a thread assigned to it would never be released.
+    if (input.class !== MultiThreadingRequestClass.CREATE_MODEL) {
+      throw new Error(`Fragments: model "${input.modelId}" is not loaded.`);
     }
     return this.setupNewThread(input);
   }
