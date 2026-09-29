@@ -30,6 +30,7 @@ function fakeModel() {
   const model = Object.create(FragmentsModel.prototype) as any;
   Object.assign(model, {
     _uid: uid,
+    _lifetime: new AbortController(),
     threads,
     _setupManager: { setup: () => setupDone },
     _bbox: new THREE.Box3(),
