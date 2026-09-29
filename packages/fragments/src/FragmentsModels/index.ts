@@ -648,7 +648,13 @@ export class FragmentsModels {
   private async manageRequest(message: any): Promise<void> {
     const model = this.models._get(message.uid);
     // A disposed model's messages are dropped: nothing they'd change is left.
-    if (!model) return;
+    if (!model) {
+      if (message.class === MultiThreadingRequestClass.RECOMPUTE_MESHES) {
+        // The answer is this request: don't copy the tiles back with it.
+        message.list = [];
+      }
+      return;
+    }
     if (message.class === MultiThreadingRequestClass.LOAD_PROGRESS) {
       const callback = this._progressCallbacks.get(model._uid);
       if (callback) {
