@@ -1,3 +1,4 @@
+import { Cloned } from "./cloned";
 import { Connection } from "./connection";
 import { ThreadHandler } from "./connection-handlers";
 import { MultithreadingHelper, Thread } from "./multithreading-helper";
@@ -131,7 +132,11 @@ export class FragmentsConnection extends Connection {
     setup.then(done, done);
   }
 
-  async invoke(model: string, method: string, args: any[] = []) {
+  /**
+   * Calls a method of the model's worker-side counterpart. `R` is what the
+   * method returns there, which reaches this thread as a copy.
+   */
+  async invoke<R = any>(model: string, method: string, args: any[] = []) {
     // Nothing is asked of a model before its worker has it: `list.onItemSet`
     // fires while the model is still being set up, and calls made from it
     // failed with "Model not found" (#343). The setup itself goes by `fetch`
@@ -142,7 +147,7 @@ export class FragmentsConnection extends Connection {
     const helper = MultithreadingHelper;
     const requestData = helper.getExecuteRequest(model, method, args);
     const response = await this.fetch(requestData);
-    return response.result;
+    return response.result as Cloned<R>;
   }
 
   /**
@@ -157,7 +162,10 @@ export class FragmentsConnection extends Connection {
    * RPC type — EXECUTE, REFRESH_VIEW, GET_BOXES, etc. — is covered
    * uniformly.
    */
-  override fetch(input: any, content?: any[]) {
+  override fetch<T extends object>(
+    input: T & { seq?: number },
+    content?: any[],
+  ) {
     if (input.seq === undefined) {
       input.seq = MultithreadingHelper.nextSeq();
     }
