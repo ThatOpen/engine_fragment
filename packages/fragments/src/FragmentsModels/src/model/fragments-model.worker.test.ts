@@ -250,11 +250,11 @@ describe("highlights", () => {
   test("getHighlight() returns colors as THREE.Color", async () => {
     const [colored, faded, none] = await model.getHighlight(ids.slice(0, 3));
 
-    expect(colored.color).toBeInstanceOf(THREE.Color);
-    expect(colored.color.getHex()).toBe(0x808080);
+    expect(colored!.color).toBeInstanceOf(THREE.Color);
+    expect(colored!.color!.getHex()).toBe(0x808080);
     // A highlight that only changes the opacity has no color to rebuild.
     expect(faded).toMatchObject({ opacity: 0.5 });
-    expect(faded.color).toBeUndefined();
+    expect(faded!.color).toBeUndefined();
     expect(none).toBeUndefined();
   });
 

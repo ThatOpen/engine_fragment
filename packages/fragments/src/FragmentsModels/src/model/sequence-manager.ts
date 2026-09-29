@@ -25,7 +25,7 @@ const restore: {
   data: identity,
   geometry: (copy) => copy.map(EditManager.restoreTransforms),
   guid: identity,
-  highlight: (copy) => copy.map((m) => MaterialManager.restoreColor(m)),
+  highlight: (copy) => copy.map((m) => m && MaterialManager.restoreColor(m)),
   mergedBoxes: ({ min, max }) =>
     new THREE.Box3(
       new THREE.Vector3().copy(min),
