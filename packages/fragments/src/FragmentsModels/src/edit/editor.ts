@@ -29,8 +29,8 @@ export class Editor {
   /** @deprecated The connection is not used, pass only `core`. */
   constructor(core: FragmentsModels, connection: FragmentsConnection);
   constructor(core: FragmentsModels) {
-    this._editHelper = new EditHelper(core);
     this._elementsHelper = new ElementsHelper(core);
+    this._editHelper = new EditHelper(core, this._elementsHelper);
   }
 
   /**
