@@ -8,7 +8,7 @@ import { CameraUtils } from "../utils/geometry/camera-utils";
 import { MeshManager } from "./mesh-manager";
 import { DataManager } from "./data-manager";
 import { FragmentsModel } from "./fragments-model";
-import { TileRequestClass } from "./model-types";
+import { ModelUid, TileRequestClass } from "./model-types";
 
 /**
  * Reproduction for the data point on
@@ -25,9 +25,13 @@ const frag = (name: string) =>
     new URL(`../../../../../../resources/frags/${name}`, import.meta.url),
   );
 
+// Every load gets its own uid, also under a modelId used before.
+let lastUid = 0;
+
 /** A main-thread model stand-in with what MeshManager touches. */
-const mainModel = (modelId: string) =>
+const mainModel = (uid: ModelUid, modelId: string) =>
   ({
+    _uid: uid,
     modelId,
     tiles: new Map<number, THREE.Mesh>(),
     visibleItems: new Set<number>(),
@@ -40,13 +44,14 @@ const mainModel = (modelId: string) =>
  * from the `id` attribute: big-endian uint32, itemId + 1.
  */
 const load = async (meshes: MeshManager, modelId: string, name: string) => {
-  const model = mainModel(modelId);
-  meshes.list.set(modelId, model);
+  const uid = ++lastUid as ModelUid;
+  const model = mainModel(uid, modelId);
+  meshes._add(model);
   const itemsByTile = new Map<number, Set<number>>();
   const connection: any = {
     fetch: async (request: any) =>
       meshes.requests.handleRequest(meshes, request),
-    fetchMeshCompute: (_modelId: string, list: any[]) => {
+    fetchMeshCompute: (_uid: ModelUid, list: any[]) => {
       for (const request of list) {
         if (request.tileRequestClass === TileRequestClass.DELETE) {
           itemsByTile.delete(request.tileId);
@@ -74,7 +79,7 @@ const load = async (meshes: MeshManager, modelId: string, name: string) => {
     inflated.byteOffset,
     inflated.byteOffset + inflated.byteLength,
   );
-  const virtual = new VirtualFragmentsModel(modelId, data, connection, {
+  const virtual = new VirtualFragmentsModel(uid, data, connection, {
     multithreading: { meshConnectionThreshold: 0, meshConnectionRate: 0 },
   });
   await virtual.setupData();
@@ -103,9 +108,9 @@ const load = async (meshes: MeshManager, modelId: string, name: string) => {
   return { model, localIdsByTile };
 };
 
-const deleteTile = (meshes: MeshManager, modelId: string, tileId: number) => {
+const deleteTile = (meshes: MeshManager, uid: ModelUid, tileId: number) => {
   meshes.requests.add([
-    { tileRequestClass: TileRequestClass.DELETE, modelId, tileId },
+    { tileRequestClass: TileRequestClass.DELETE, uid, tileId },
   ]);
   (meshes as any).drainAll();
 };
@@ -148,17 +153,17 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
     expect(sharedTiles.length).toBeGreaterThan(1);
     const last = sharedTiles[sharedTiles.length - 1];
     for (const tileId of sharedTiles.slice(0, -1)) {
-      deleteTile(meshes, "m", tileId);
+      deleteTile(meshes, model._uid, tileId);
       localIdsByTile.delete(tileId);
       expect(model.visibleItems.has(shared)).toBe(true);
     }
-    deleteTile(meshes, "m", last);
+    deleteTile(meshes, model._uid, last);
     localIdsByTile.delete(last);
     expect(model.visibleItems.has(shared)).toBe(false);
 
     // Every other deletion keeps the set equal to the live tiles' items.
     for (const tileId of [...localIdsByTile.keys()]) {
-      deleteTile(meshes, "m", tileId);
+      deleteTile(meshes, model._uid, tileId);
       localIdsByTile.delete(tileId);
       expect(sorted(model.visibleItems)).toEqual(sorted(union(localIdsByTile)));
     }
@@ -166,7 +171,7 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
     expect(model.tiles.size).toBe(0);
 
     // A DELETE for a tile that is not there changes nothing.
-    deleteTile(meshes, "m", 123456);
+    deleteTile(meshes, model._uid, 123456);
     expect(model.visibleItems.size).toBe(0);
   });
 
@@ -181,7 +186,7 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
       _alignmentsManager: { dispose() {} },
       _gridsManager: { dispose() {} },
       onViewUpdated: { reset() {} },
-      threads: { fetch: async () => {}, delete() {} },
+      threads: { delete: async () => {} },
       object: new THREE.Object3D(),
     });
     await FragmentsModel.prototype.dispose.call(first.model);
@@ -190,7 +195,7 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
 
     // A late DELETE for the disposed model is ignored.
     const [anyTile] = first.localIdsByTile.keys();
-    deleteTile(meshes, "m", anyTile);
+    deleteTile(meshes, first.model._uid, anyTile);
     expect(first.model.visibleItems.size).toBe(0);
 
     const second = await load(meshes, "m", "school_str.frag");
@@ -198,7 +203,7 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
       sorted(union(second.localIdsByTile)),
     );
     for (const tileId of [...second.localIdsByTile.keys()]) {
-      deleteTile(meshes, "m", tileId);
+      deleteTile(meshes, second.model._uid, tileId);
     }
     expect(second.model.visibleItems.size).toBe(0);
   });
@@ -217,7 +222,7 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
     // Deleting every tile of one model leaves the other untouched.
     const strItems = sorted(str.model.visibleItems);
     for (const tileId of [...arq.localIdsByTile.keys()]) {
-      deleteTile(meshes, "arq", tileId);
+      deleteTile(meshes, arq.model._uid, tileId);
     }
     expect(arq.model.visibleItems.size).toBe(0);
     expect(sorted(str.model.visibleItems)).toEqual(strItems);

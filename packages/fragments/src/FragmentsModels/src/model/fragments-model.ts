@@ -13,6 +13,7 @@ import {
   ItemsQueryParams,
   LodMode,
   MaterialDefinition,
+  ModelUid,
   RaycastData,
   RectangleRaycastData,
   RelsChange,
@@ -126,6 +127,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   private _frozen = false;
   private _isSetup = false;
 
+  private readonly _modelId: string;
   // Aborted as soon as dispose() is called; an in-flight load listens to it.
   private readonly _lifetime = new AbortController();
   private _disposal: Promise<void> | null = null;
@@ -137,8 +139,13 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * The ID of the model.
    */
   get modelId() {
-    return this.object.name;
+    return this._modelId;
   }
+
+  /**
+   * Internal key of the model, see {@link ModelUid}. Don't use this directly.
+   */
+  readonly _uid: ModelUid;
 
   /**
    * Internal signal, aborted as soon as {@link dispose} is called. Don't use
@@ -236,13 +243,23 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * The constructor of the fragments model. Don't use this directly. Use the {@link FragmentsModels.load} instead.
    */
-  constructor(
-    modelId: string,
-    meshManager: MeshManager,
-    threads: FragmentsConnection,
-    editor: Editor,
-    threadGroup?: string,
-  ) {
+  constructor({
+    modelId,
+    uid,
+    meshManager,
+    threads,
+    editor,
+    threadGroup,
+  }: {
+    modelId: string;
+    uid: ModelUid;
+    meshManager: MeshManager;
+    threads: FragmentsConnection;
+    editor: Editor;
+    threadGroup?: string;
+  }) {
+    this._modelId = modelId;
+    this._uid = uid;
     this.object.name = modelId;
     this.object.up.set(0, 0, 1);
     this._meshManager = meshManager;
@@ -263,15 +280,17 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Dispose the model. Use this when you're done with the model.
    * If you use the {@link FragmentsModels.dispose} method, this will be called automatically for all models.
    *
-   * Disposing a model that is still loading aborts its load. Calling it
-   * again returns the same promise.
+   * It takes effect before it returns: the model leaves
+   * {@link FragmentsModels.models}, its load (if still in flight) is
+   * aborted, later requests to it reject, and its modelId can be loaded
+   * again right away. The returned promise resolves once the worker has
+   * deleted the model too. Calling it again returns the same promise.
    *
-   * @param options.keepInScene - If true, frees the model's worker slot,
-   *   registry entries and shared MaterialManager slot but leaves the THREE
-   *   object, tiles, materials in `list`, alignments and grids in place.
-   *   Caller must finalize the visual cleanup later via
-   *   {@link finalizeDispose}. Used by `editor.save()` to swap in a freshly
-   *   loaded model without a blank frame.
+   * @param options.keepInScene - If true, frees the model's worker slot
+   *   and registry entries but leaves the THREE object, tiles, materials,
+   *   alignments and grids in place. Caller must finalize the visual
+   *   cleanup later via {@link finalizeDispose}. Used by `editor.save()` to
+   *   swap in a freshly loaded model without a blank frame.
    */
   dispose(options?: { keepInScene?: boolean }): Promise<void> {
     // Once: a second call (an editor reset after the model was disposed by
@@ -296,27 +315,18 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Finalize a deferred dispose. Removes the THREE object from its parent,
-   * tears down tile meshes (geometry only — materials are shared via the
-   * MaterialManager and may be reused by a replacement model under the
-   * same modelId), and disposes the model's alignments and grids.
+   * tears down the tile meshes and the model's materials, and disposes the
+   * model's alignments and grids.
    *
-   * Only call this after `dispose({ keepInScene: true })`. The tile map
-   * is cleared with events disabled to bypass the onBeforeDelete listener
-   * registered in the constructor (which would otherwise dispose tile
-   * materials).
+   * Only call this after `dispose({ keepInScene: true })`.
    */
   finalizeDispose() {
-    this.object.removeFromParent();
-
-    this.tiles.eventsEnabled = false;
-    for (const [, mesh] of this.tiles) {
-      this.object.remove(mesh);
-      mesh.geometry.dispose();
-    }
-    this.tiles.clear();
-
-    this._alignmentsManager.dispose();
-    this._gridsManager.dispose();
+    this._dataManager.disposeScene({
+      model: this,
+      meshes: this._meshManager,
+      alignments: this._alignmentsManager,
+      grids: this._gridsManager,
+    });
   }
 
   /**
@@ -822,7 +832,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @param data - The data of the rectangle raycast.
    */
   rectangleRaycast(data: RectangleRaycastData) {
-    return this._raycastManager.rectangleRaycast(this, this._meshManager, data);
+    return this._raycastManager.rectangleRaycast(this, data);
   }
 
   /**
@@ -954,7 +964,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
     if (localIds.length > 0) {
       itemIds = await this.ghostItemIds(localIds);
     }
-    this._meshManager.materials.setGhostItems(this.modelId, itemIds, invert);
+    this._meshManager.materials.setGhostItems(this._uid, itemIds, invert);
   }
 
   /**
@@ -966,12 +976,12 @@ export class FragmentsModel implements IFragmentsModel<true> {
   async unsetGhostItems(localIds: number[]) {
     if (localIds.length === 0) return;
     const itemIds = await this.ghostItemIds(localIds);
-    this._meshManager.materials.unsetGhostItems(this.modelId, itemIds);
+    this._meshManager.materials.unsetGhostItems(this._uid, itemIds);
   }
 
   /** Clears the ghost (x-ray) of this model, restoring the full material. */
   clearGhost() {
-    this._meshManager.materials.clearGhost(this.modelId);
+    this._meshManager.materials.clearGhost(this._uid);
   }
 
   /**
@@ -981,7 +991,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @param localIds - The local IDs to convert.
    */
   async getItemIdsByLocalIds(localIds: number[]) {
-    return this.threads.invoke(this.modelId, "getItemIdsByLocalIds", [
+    return this.threads.invoke(this._uid, "getItemIdsByLocalIds", [
       localIds,
     ]) as Promise<(number | null)[]>;
   }
@@ -1202,7 +1212,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
     // A call made while the model is being set up waits in the connection
     // (#343).
     return this.threads.invoke<Awaited<ReturnType<RemoteMethods[K]>>>(
-      this.modelId,
+      this._uid,
       method,
       args,
     );
@@ -1247,7 +1257,9 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Internal method to refresh the view of the model. You shouldn't call this directly. Instead, use {@link FragmentsModels.update}.
    */
   async _refreshView(force = false) {
-    if (this.frozen) return;
+    // A disposed model has nothing left to show.
+    const disposed = this._lifetime.signal;
+    if (this.frozen || disposed.aborted) return;
     // Only mark the model busy when a REFRESH_VIEW was actually
     // dispatched — a skipped (unchanged-view) refresh produces no
     // FINISH, so setting the flag would leave `isBusy` stuck. The
@@ -1260,7 +1272,13 @@ export class FragmentsModel implements IFragmentsModel<true> {
         if (sent) this._isProcessing = true;
       });
     const deltaPromise = this._editor._update(this.modelId);
-    await Promise.all([mainPromise, deltaPromise]);
+    try {
+      await Promise.all([mainPromise, deltaPromise]);
+    } catch (error) {
+      // Disposing the model mid-refresh rejects the refresh if it drops the
+      // model's worker. Callers often don't await refreshes (see `frozen`).
+      if (!disposed.aborted) throw error;
+    }
   }
 
   /**
@@ -1276,7 +1294,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
     // What is asked of this model meanwhile (e.g. from a
     // `models.list.onItemSet` handler, by any path to the worker) waits for
     // the worker to have it, instead of failing with "Model not found" (#343).
-    this.threads._trackSetup(this.modelId, setup);
+    this.threads._trackSetup(this._uid, setup);
     await setup;
     this._isLoaded = true;
     this._isProcessing = true;

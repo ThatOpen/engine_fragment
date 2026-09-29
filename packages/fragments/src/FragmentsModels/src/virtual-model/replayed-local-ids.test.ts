@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { Model } from "../../../Schema";
 import { EditRequest, EditRequestType } from "../../../Utils";
 import { VirtualFragmentsModel } from "./virtual-fragments-model";
+import { ModelUid } from "../model/model-types";
 
 /**
  * The requests of `editor.getModelRequests()` carry the local ids they were
@@ -26,7 +27,7 @@ const load = async () => {
     inflated.byteOffset + inflated.byteLength,
   );
   const connection: any = { fetch: async () => {}, fetchMeshCompute: () => {} };
-  const model = new VirtualFragmentsModel("m", data, connection, {
+  const model = new VirtualFragmentsModel(1 as ModelUid, data, connection, {
     multithreading: { meshConnectionThreshold: 0, meshConnectionRate: 0 },
   });
   await model.setupData();
