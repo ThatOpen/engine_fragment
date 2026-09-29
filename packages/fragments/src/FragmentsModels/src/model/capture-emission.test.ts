@@ -20,14 +20,15 @@ const definition = (hex: number, opacity = 1): MaterialDefinition =>
     transparent: opacity < 1,
   }) as MaterialDefinition;
 
-const shell = (material: number) => ({
+// What getFromRequest() reads of a tile request.
+const shell = (material: number): any => ({
   uid,
   objectClass: ObjectClass.SHELL,
   currentLod: 0, // CurrentLod.GEOMETRY (a const enum)
   material,
 });
 
-const line = (material: number) => ({
+const line = (material: number): any => ({
   uid,
   objectClass: ObjectClass.LINE,
   currentLod: 1, // CurrentLod.WIRES

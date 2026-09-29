@@ -57,7 +57,7 @@ describe("update fences when models are removed", () => {
     await Promise.resolve();
     expect(finished).toBe(false);
     meshes.requests.add([
-      { uid: 2, tileRequestClass: TileRequestClass.FINISH, seq },
+      { uid: 2 as ModelUid, tileRequestClass: TileRequestClass.FINISH, seq },
     ]);
     await pending;
     expect(finished).toBe(true);
@@ -76,10 +76,9 @@ describe("update fences when models are removed", () => {
     await Promise.resolve();
     expect(finished).toBe(false);
     meshes.requests.add([
-      { uid: 3, tileRequestClass: TileRequestClass.FINISH, seq },
+      { uid: 3 as ModelUid, tileRequestClass: TileRequestClass.FINISH, seq },
     ]);
     await pending;
     expect(finished).toBe(true);
   }, 500);
-
 });

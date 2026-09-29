@@ -81,19 +81,19 @@ describe("materials under three.webgpu", () => {
       } as any,
     ]);
     const lod = manager.getFromRequest({
-      uid: 1,
+      uid: 1 as ModelUid,
       objectClass: 0, // ObjectClass.LINE
       currentLod: 1, // CurrentLod.WIRES
       material: 0,
-    }) as any;
+    } as any) as any;
     expect(lod.isLodNodeMaterial).toBe(true);
 
     const shell = manager.getFromRequest({
-      uid: 1,
+      uid: 1 as ModelUid,
       objectClass: 1, // ObjectClass.SHELL
       currentLod: 0, // CurrentLod.GEOMETRY
       material: 0,
-    }) as any;
+    } as any) as any;
     expect(shell.isMeshLambertMaterial).toBe(true);
     expect(shell.mrtNode).toBeInstanceOf((THREE as any).MRTNode);
     expect(Object.keys(shell.mrtNode.outputNodes).sort()).toEqual([

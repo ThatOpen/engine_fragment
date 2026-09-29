@@ -90,7 +90,7 @@ const load = async (name: string) => {
   /** Highest highlight id referenced by the tile updates still queued. */
   const queuedHighlightId = () => {
     let highest = -1;
-    for (const request of meshes.requests.list) {
+    for (const request of meshes.requests.list as any[]) {
       if (request.tileRequestClass === TileRequestClass.FINISH) continue;
       const ids = request.tileData?.highlightIds as ArrayLike<number>;
       if (!ids) continue;
@@ -167,7 +167,7 @@ describe("a queued tile update outlives its highlight definition (issue #318)", 
       // Next frames on the main thread. A queued update whose highlight
       // no longer exists draws its range with the tile's own material.
       const staleTiles = new Set<number>();
-      for (const request of meshes.requests.list) {
+      for (const request of meshes.requests.list as any[]) {
         const ids = request.tileData?.highlightIds as ArrayLike<number>;
         if (!ids || !tiles.has(request.tileId)) continue;
         if (Array.from(ids).some((id) => id > own)) {
