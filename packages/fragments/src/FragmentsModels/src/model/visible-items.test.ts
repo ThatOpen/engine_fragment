@@ -175,6 +175,7 @@ describe("FragmentsModel.visibleItems (issue #303)", { timeout: 60000 }, () => {
     const first = await load(meshes, "m", "school_str.frag");
     expect(first.model.visibleItems.size).toBeGreaterThan(0);
     Object.assign(first.model, {
+      _lifetime: new AbortController(),
       _dataManager: new DataManager(),
       _meshManager: meshes,
       _alignmentsManager: { dispose() {} },

@@ -126,6 +126,10 @@ export class FragmentsModel implements IFragmentsModel<true> {
   private _frozen = false;
   private _isSetup = false;
 
+  // Aborted as soon as dispose() is called; an in-flight load listens to it.
+  private readonly _lifetime = new AbortController();
+  private _disposal: Promise<void> | null = null;
+
   private static _deltaModelId = "isDeltaModel";
   private _parentModelId: string | null = null;
 
@@ -134,6 +138,14 @@ export class FragmentsModel implements IFragmentsModel<true> {
    */
   get modelId() {
     return this.object.name;
+  }
+
+  /**
+   * Internal signal, aborted as soon as {@link dispose} is called. Don't use
+   * this directly.
+   */
+  get _disposedSignal(): AbortSignal {
+    return this._lifetime.signal;
   }
 
   /**
@@ -251,6 +263,9 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Dispose the model. Use this when you're done with the model.
    * If you use the {@link FragmentsModels.dispose} method, this will be called automatically for all models.
    *
+   * Disposing a model that is still loading aborts its load. Calling it
+   * again returns the same promise.
+   *
    * @param options.keepInScene - If true, frees the model's worker slot,
    *   registry entries and shared MaterialManager slot but leaves the THREE
    *   object, tiles, materials in `list`, alignments and grids in place.
@@ -258,26 +273,26 @@ export class FragmentsModel implements IFragmentsModel<true> {
    *   {@link finalizeDispose}. Used by `editor.save()` to swap in a freshly
    *   loaded model without a blank frame.
    */
-  async dispose(options?: { keepInScene?: boolean }) {
-    // Once: a second call (an editor reset after the model was disposed by hand, two owners tearing down the same
-    // model) waits for the first instead of releasing everything again, which threw in GridsManager.dispose.
-    if (this._disposing) return this._disposing;
-    this._disposing = (async () => {
+  dispose(options?: { keepInScene?: boolean }): Promise<void> {
+    // Once: a second call (an editor reset after the model was disposed by
+    // hand, two owners tearing down the same model) waits for the first
+    // instead of releasing everything again, which threw in
+    // GridsManager.dispose.
+    if (!this._disposal) {
+      this._lifetime.abort();
       this._isLoaded = false;
       this.visibleItems.clear();
       this.onViewUpdated.reset();
-      await this._dataManager.dispose(
+      this._disposal = this._dataManager.dispose(
         this,
         this._meshManager,
         this._alignmentsManager,
         this._gridsManager,
         options,
       );
-    })();
-    return this._disposing;
+    }
+    return this._disposal;
   }
-
-  private _disposing: Promise<void> | null = null;
 
   /**
    * Finalize a deferred dispose. Removes the THREE object from its parent,
