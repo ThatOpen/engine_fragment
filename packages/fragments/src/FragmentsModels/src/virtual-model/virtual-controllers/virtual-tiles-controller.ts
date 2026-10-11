@@ -64,8 +64,6 @@ export class VirtualTilesController {
   tilesUpdated = false;
 
   private static _graphicMemoryConsumed = 0;
-  /** Milliseconds of tile generation between yields to the worker's event loop. */
-  private static _yieldInterval = 16;
 
   private readonly _sampleAmount: number;
   private readonly _tileDimension: number;
@@ -233,30 +231,76 @@ export class VirtualTilesController {
     // runs instead of dozens of interleaved ones — and every visible run
     // is a separate `geometry.groups` entry, i.e. a separate draw call on
     // the main thread. Tile membership itself is unchanged.
-    // The first step always yields, so a load can still be aborted before
-    // it generates (a single-threaded model starts loading in its
-    // constructor); a first timer is not clamped.
-    let yielded = -Infinity;
-    for (let i = 0; i < this._sampleAmount; i++) {
-      this.generateSampleInTiles(this._samplesDimensions[i]);
-      if (i % step === 0) {
-        onProgress?.(i / this._sampleAmount);
-        // Yield the worker thread so progress messages get dispatched
-        // and pending ABORT_MODEL messages can be processed, but only
-        // after a frame's worth of work: browsers clamp nested timers to
-        // 4 ms, so yielding at every step made each load wait 60-80 ms
-        // even for a model of a few items, such as an editor delta model.
-        if (
-          performance.now() - yielded >
-          VirtualTilesController._yieldInterval
-        ) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0));
-          yielded = performance.now();
+    const yielder = VirtualTilesController.createYielder();
+    try {
+      for (let i = 0; i < this._sampleAmount; i++) {
+        this.generateSampleInTiles(this._samplesDimensions[i]);
+        if (i % step === 0) {
+          onProgress?.(i / this._sampleAmount);
+          // Yield the worker thread so progress messages get dispatched
+          // and pending ABORT_MODEL messages can be processed. The yield
+          // is not a timer: browsers clamp nested timers to 4 ms, so
+          // yielding with setTimeout at every step made each load wait
+          // 60-80 ms even for a model of a few items, such as an editor
+          // delta model. Yielding less often instead (after a time budget)
+          // saves the same wait, but then a load shorter than the budget
+          // cannot be aborted once it has started.
+          await yielder.wait();
+          throwIfAborted?.();
         }
-        throwIfAborted?.();
       }
+    } finally {
+      yielder.close();
     }
     this.setupTileVisibilityAndHighlight();
+  }
+
+  /**
+   * A way to give the event loop a turn without the minimum delay of a
+   * timer. In a browser or a worker it is a message posted to a channel of
+   * our own: a task like any other, so messages that were already waiting
+   * (an abort) are delivered first. Node handles a port's messages in a row
+   * without letting anything else in, so setImmediate is used there.
+   * Falls back to a timer where there is neither.
+   */
+  private static createYielder() {
+    if (typeof setImmediate === "function") {
+      return {
+        wait: () =>
+          new Promise<void>((resolve) => {
+            setImmediate(resolve);
+          }),
+        close: () => {},
+      };
+    }
+    if (typeof MessageChannel === "undefined") {
+      return {
+        wait: () =>
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+          }),
+        close: () => {},
+      };
+    }
+    const { port1, port2 } = new MessageChannel();
+    let resume: (() => void) | null = null;
+    port1.onmessage = () => {
+      const resolve = resume;
+      resume = null;
+      resolve?.();
+    };
+    return {
+      wait: () =>
+        new Promise<void>((resolve) => {
+          resume = resolve;
+          port2.postMessage(null);
+        }),
+      close: () => {
+        port1.onmessage = null;
+        port1.close();
+        port2.close();
+      },
+    };
   }
 
   setupView(view: any) {

@@ -7,20 +7,18 @@ import { VirtualFragmentsModel } from "../virtual-fragments-model";
 // Tile generation used to yield the worker with setTimeout(0) about twenty
 // times per model. Browsers clamp nested timers to 4 ms, so every load waited
 // 60-80 ms even when generating took a millisecond, as for the delta model
-// the editor loads after every edit. It now yields once at the start (so a
-// load can be aborted before it generates) and then only after a time
-// budget, still reporting progress and checking for aborts at every step.
+// the editor loads after every edit. It still yields at every step, so an
+// abort can arrive at any of them, but without a timer: setImmediate in node
+// (as in these tests), a message to itself in a browser or a worker.
 
-const FRAG = fileURLToPath(
-  new URL(
-    "../../../../../../../resources/frags/school_arq.frag",
-    import.meta.url,
-  ),
-);
+const frag = (name: string) =>
+  fileURLToPath(
+    new URL(`../../../../../../../resources/frags/${name}`, import.meta.url),
+  );
 
-const model = () => {
+const model = (name: string) => {
   const connection: any = { fetch: async () => {}, fetchMeshCompute: () => {} };
-  const inflated = Pako.inflate(readFileSync(FRAG));
+  const inflated = Pako.inflate(readFileSync(frag(name)));
   const data = inflated.buffer.slice(
     inflated.byteOffset,
     inflated.byteOffset + inflated.byteLength,
@@ -31,7 +29,7 @@ const model = () => {
 };
 
 /** Timer yields made while generating tiles. */
-const countYields = () => {
+const countTimerYields = () => {
   const original = globalThis.setTimeout;
   let yields = 0;
   vi.spyOn(globalThis, "setTimeout").mockImplementation(((
@@ -45,36 +43,129 @@ const countYields = () => {
   return () => yields;
 };
 
-afterEach(() => vi.restoreAllMocks());
+/** Channels opened while generating tiles, and how many ports were closed. */
+const countChannels = () => {
+  const Original = globalThis.MessageChannel;
+  const counts = { opened: 0, closed: 0, posted: 0 };
+  class Counted extends Original {
+    constructor() {
+      super();
+      counts.opened++;
+      for (const port of [this.port1, this.port2]) {
+        const close = port.close.bind(port);
+        port.close = () => {
+          counts.closed++;
+          close();
+        };
+      }
+      const post = this.port2.postMessage.bind(this.port2);
+      this.port2.postMessage = (message: any) => {
+        counts.posted++;
+        post(message);
+      };
+    }
+  }
+  vi.stubGlobal("MessageChannel", Counted);
+  return counts;
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("tile generation yields", () => {
-  test("a model generated within the budget yields only once", async () => {
-    const virtual = model();
-    vi.spyOn(performance, "now").mockReturnValue(1000);
-    const yields = countYields();
+  test("yields at every step without waiting on a timer", async () => {
+    const virtual = model("school_arq.frag");
+    const timerYields = countTimerYields();
     const progress: number[] = [];
     let abortChecks = 0;
     await virtual.setupData(
       (value) => progress.push(value),
       () => abortChecks++,
     );
-    expect(yields()).toBe(1);
     expect(progress.length).toBeGreaterThan(1);
     expect(abortChecks).toBe(progress.length);
+    expect(timerYields()).toBe(0);
   });
 
-  test("a slow generation still yields, so an abort gets through", async () => {
-    const virtual = model();
-    let now = 0;
-    // Every step takes longer than the budget.
-    vi.spyOn(performance, "now").mockImplementation(() => (now += 20));
-    const yields = countYields();
+  test("an abort that arrives during a short load is honoured", async () => {
+    // A few milliseconds of generation: shorter than a frame.
+    const virtual = model("small_test.frag");
+    const progress: number[] = [];
+    let aborted = false;
     let checks = 0;
+    // The abort is a message from another thread: it can only be delivered
+    // when generation gives the event loop a turn. It is sent once the
+    // first yield is over, so only a later yield can let it in.
+    const fromMainThread = new MessageChannel();
+    fromMainThread.port1.onmessage = () => {
+      aborted = true;
+    };
+    try {
+      await expect(
+        virtual.setupData(
+          (value) => progress.push(value),
+          () => {
+            if (++checks === 1) fromMainThread.port2.postMessage("abort");
+            if (aborted) throw new Error("aborted");
+          },
+        ),
+      ).rejects.toThrow("aborted");
+    } finally {
+      fromMainThread.port1.close();
+    }
+    // It stopped part of the way, not at the last step.
+    const whole: number[] = [];
+    await model("small_test.frag").setupData((value) => whole.push(value));
+    expect(whole.length).toBeGreaterThan(2);
+    expect(progress.length).toBeLessThan(whole.length);
+  });
+
+  test("yields with a message to itself where there is no setImmediate", async () => {
+    const virtual = model("small_test.frag");
+    vi.stubGlobal("setImmediate", undefined);
+    const timerYields = countTimerYields();
+    const channels = countChannels();
+    const progress: number[] = [];
+    await virtual.setupData((value) => progress.push(value));
+    expect(progress.length).toBeGreaterThan(1);
+    expect(channels.posted).toBe(progress.length);
+    expect(timerYields()).toBe(0);
+    // The channel is closed at the end: an open port keeps node alive.
+    expect(channels.opened).toBe(1);
+    expect(channels.closed).toBe(2);
+  });
+
+  test("the channel is closed when the load is aborted", async () => {
+    const virtual = model("small_test.frag");
+    vi.stubGlobal("setImmediate", undefined);
+    const channels = countChannels();
     await expect(
       virtual.setupData(undefined, () => {
-        if (++checks === 3) throw new Error("aborted");
+        throw new Error("aborted");
       }),
     ).rejects.toThrow("aborted");
-    expect(yields()).toBe(3);
+    expect(channels.opened).toBe(1);
+    expect(channels.closed).toBe(2);
+  });
+
+  test("falls back to a timer where there is neither", async () => {
+    const virtual = model("small_test.frag");
+    vi.stubGlobal("setImmediate", undefined);
+    vi.stubGlobal("MessageChannel", undefined);
+    const timerYields = countTimerYields();
+    const progress: number[] = [];
+    let checks = 0;
+    await expect(
+      virtual.setupData(
+        (value) => progress.push(value),
+        () => {
+          if (++checks === 3) throw new Error("aborted");
+        },
+      ),
+    ).rejects.toThrow("aborted");
+    expect(timerYields()).toBe(3);
+    expect(progress.length).toBe(3);
   });
 });
