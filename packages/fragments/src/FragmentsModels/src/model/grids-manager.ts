@@ -284,7 +284,6 @@ export class GridsManager {
       this.getGridAxis(gridData, grid, "uAxes");
       this.getGridAxis(gridData, grid, "vAxes");
       this.getGridAxis(gridData, grid, "wAxes");
-      this._grids.add(grid);
     }
   }
 
@@ -377,12 +376,17 @@ export class GridsManager {
 
   dispose() {
     this._grids.removeFromParent();
-    for (const grid of this._grids.children) {
-      const line = grid as THREE.Mesh;
-      line.geometry.dispose();
-      line.geometry = undefined as any;
-      line.material = undefined as any;
-    }
+    // The children are grid groups with the axis lines (and labels) nested
+    // inside, not lines (#364). Label geometries are shared and disposed
+    // through `_labelMap` below.
+    this._grids.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.geometry) return;
+      if (mesh.userData.kind !== "label") mesh.geometry.dispose();
+      mesh.geometry = undefined as any;
+      mesh.material = undefined as any;
+    });
+    this._grids.clear();
     this._gridMaterial.dispose();
     this._gridMaterial = undefined as any;
     this._labelMaterial.dispose();
