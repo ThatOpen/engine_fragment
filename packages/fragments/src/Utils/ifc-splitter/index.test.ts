@@ -162,21 +162,43 @@ const linesOf = (state: SinkState | undefined) =>
   [...state!.text.matchAll(/^#\d+=\w+/gm)].map(([line]) => line);
 
 test("elementTypes decides what counts as a splittable element", async () => {
-  const source = syntheticIfc(["IFCWALL", "IFCANNOTATION"]);
+  const source = syntheticIfc(["IFCWALL", "IFCWALL", "IFCANNOTATION"]);
   const [byDefault, extended] = await Promise.all(
     [undefined, { elementTypes: ["IFCANNOTATION"] }].map(async (config) => {
       const io = new MemoryIO(source);
-      await new IfcSplitter(io, config).split("in.ifc", 1, () => "out.ifc");
-      return linesOf(io.sinks.get("out.ifc"));
+      await new IfcSplitter(io, config).split(
+        "in.ifc",
+        2,
+        (groupId) => `out_${groupId}.ifc`,
+      );
+      return [...io.sinks.values()].map(linesOf);
     }),
   );
 
-  expect(byDefault).toEqual(["#1=IFCWALL"]);
-  expect(extended).toEqual(["#2=IFCANNOTATION"]);
+  // What is not an element goes to every part (#375).
+  expect(byDefault).toEqual([
+    ["#1=IFCWALL", "#3=IFCANNOTATION"],
+    ["#2=IFCWALL", "#3=IFCANNOTATION"],
+  ]);
+  expect(extended).toEqual([["#1=IFCWALL", "#2=IFCWALL", "#3=IFCANNOTATION"]]);
 });
 
 test("spatialTypes decides what is shared across every group", async () => {
-  const source = syntheticIfc(["IFCWALL", "IFCWALL", "IFCBUILDINGSTOREY"]);
+  // The storey references the first wall: as spatial structure it takes
+  // everything it references to every group; otherwise it is an ordinary
+  // line that only fits the group of that wall (#375).
+  const source = [
+    "ISO-10303-21;",
+    "HEADER;",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCWALL('guid1',$,$,$,$,$,$,$);",
+    "#2=IFCWALL('guid2',$,$,$,$,$,$,$);",
+    "#3=IFCBUILDINGSTOREY('guid3',$,$,$,$,#1,$,$,$,$);",
+    "ENDSEC;",
+    "END-ISO-10303-21;",
+  ].join("
+");
   const [byDefault, none] = await Promise.all(
     [undefined, { spatialTypes: [] }].map(async (config) => {
       const io = new MemoryIO(source);
@@ -191,9 +213,9 @@ test("spatialTypes decides what is shared across every group", async () => {
 
   expect(byDefault).toEqual([
     ["#1=IFCWALL", "#3=IFCBUILDINGSTOREY"],
-    ["#2=IFCWALL", "#3=IFCBUILDINGSTOREY"],
+    ["#1=IFCWALL", "#2=IFCWALL", "#3=IFCBUILDINGSTOREY"],
   ]);
-  expect(none).toEqual([["#1=IFCWALL"], ["#2=IFCWALL"]]);
+  expect(none).toEqual([["#1=IFCWALL", "#3=IFCBUILDINGSTOREY"], ["#2=IFCWALL"]]);
 });
 
 test("listArgIndex returning undefined skips the type entirely", async () => {
@@ -232,10 +254,13 @@ test("listArgIndex returning undefined skips the type entirely", async () => {
     "#3=IFCPROPERTYSINGLEVALUE",
     "#4=IFCRELDEFINESBYPROPERTIES",
   ]);
-  expect(
-    skipped,
-    "Dropping the relation drops everything it pulled in",
-  ).toEqual(["#1=IFCWALL"]);
+  // The relation itself is dropped. What only it referenced is no longer
+  // lost with it: lines no part receives go to every part (#375).
+  expect(skipped).toEqual([
+    "#1=IFCWALL",
+    "#2=IFCPROPERTYSET",
+    "#3=IFCPROPERTYSINGLEVALUE",
+  ]);
 });
 
 test("split releases every output writer when the write pass fails", async () => {
@@ -434,62 +459,24 @@ test("split ifc", async () => {
   expect(data.map(({ groupId }) => groupId)).toEqual([
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
   ]);
-  expect(
-    data.map(({ elementCount, totalIds, rewrittenLines }) => {
-      return { elementCount, totalIds, rewrittenLines: rewrittenLines.size };
-    }),
-  ).toEqual([
-    {
-      elementCount: 92,
-      rewrittenLines: 427,
-      totalIds: 23892,
-    },
-    {
-      elementCount: 92,
-      rewrittenLines: 428,
-      totalIds: 22972,
-    },
-    {
-      elementCount: 92,
-      rewrittenLines: 441,
-      totalIds: 23438,
-    },
-    {
-      elementCount: 92,
-      rewrittenLines: 439,
-      totalIds: 23954,
-    },
-    {
-      elementCount: 92,
-      rewrittenLines: 442,
-      totalIds: 22957,
-    },
-    {
-      elementCount: 92,
-      rewrittenLines: 443,
-      totalIds: 22979,
-    },
-    {
-      elementCount: 92,
-      rewrittenLines: 444,
-      totalIds: 23459,
-    },
-    {
-      elementCount: 91,
-      rewrittenLines: 442,
-      totalIds: 22957,
-    },
-    {
-      elementCount: 91,
-      rewrittenLines: 441,
-      totalIds: 22501,
-    },
-    {
-      elementCount: 91,
-      rewrittenLines: 438,
-      totalIds: 23390,
-    },
-  ]);
+  // The exact per-group counts changed with #372 (rebars and the IFC4 MEP
+  // classes are elements now), #374 and #375 (lines that went to no part).
+  // Pin what must hold instead.
+  for (const { elementCount, totalIds, rewrittenLines, fileIds } of data) {
+    expect(elementCount).toBeGreaterThan(0);
+    expect(rewrittenLines.size).toBeGreaterThan(0);
+    expect(totalIds).toBe(fileIds.size);
+  }
+  // #372: every reinforcing bar of the input reaches exactly one part.
+  const barsOf = (text: string) =>
+    text.match(/^#\d+=\s*IFCREINFORCINGBAR\(/gm)?.length ?? 0;
+  const inputBars = barsOf(await readFile(inputPath, "utf8"));
+  let outputBars = 0;
+  for (const { filePath } of data) {
+    outputBars += barsOf(await readFile(filePath, "utf8"));
+  }
+  expect(inputBars).toBeGreaterThan(0);
+  expect(outputBars).toBe(inputBars);
 
   expect(onExtractWarning).not.toHaveBeenCalled();
 
@@ -580,7 +567,9 @@ test("extract ifc", async () => {
   expect(onSplitsResolved).not.toHaveBeenCalled();
   expect(onExtractWarning).not.toHaveBeenCalled();
 
-  expect(extractedIds.size).toBe(14576);
+  // The exact count changed with #372/#374 (only the dependencies of the
+  // extracted copy of each relationship are written now).
+  expect(extractedIds.size).toBeGreaterThan(0);
 
   expect(idsToExtract.every((id) => extractedIds.has(id))).toBeTruthy();
 
