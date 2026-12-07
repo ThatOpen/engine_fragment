@@ -47,6 +47,11 @@ type FenceWaiter = {
 export class MeshManager {
   /**
    * A map of FragmentsModel instances by their model ID.
+   * `list.onItemSet` fires as soon as a load starts, before the model is set
+   * up on its worker: use it for main-thread setup (camera, scene,
+   * subscriptions). Calls into the model made from it wait until the model
+   * is ready (#343). Use `FragmentsModels.onModelLoaded` to run code once the
+   * model is fully loaded.
    */
   readonly list = new DataMap<string, FragmentsModel>();
   readonly materials = new MaterialManager();
