@@ -270,6 +270,11 @@ export const ifcClasses = {
     WEBIFC.IFCFILTER,
     WEBIFC.IFCCOLUMN,
     WEBIFC.IFCELECTRICDISTRIBUTIONBOARD,
+    // IFC2X3-only element classes (IFC4 replaced them), dropped silently
+    // until they were listed here (#365).
+    WEBIFC.IFCELECTRICDISTRIBUTIONPOINT,
+    WEBIFC.IFCELECTRICALELEMENT,
+    WEBIFC.IFCEQUIPMENTELEMENT,
     WEBIFC.IFCFOOTING,
     WEBIFC.IFCCOLUMNSTANDARDCASE,
     WEBIFC.IFCVOIDINGFEATURE,
@@ -382,5 +387,14 @@ export const ifcClasses = {
     WEBIFC.IFCROAD,
     WEBIFC.IFCBRIDGE,
     WEBIFC.IFCBRIDGEPART,
+    // IFC4X3 spatial elements, like IFCBRIDGE above: without them the
+    // spatial tree stops there and their elements are unreachable (#381).
+    WEBIFC.IFCROADPART,
+    WEBIFC.IFCRAILWAY,
+    WEBIFC.IFCRAILWAYPART,
+    WEBIFC.IFCFACILITY,
+    WEBIFC.IFCFACILITYPARTCOMMON,
+    WEBIFC.IFCMARINEFACILITY,
+    WEBIFC.IFCMARINEPART,
   ]),
 };

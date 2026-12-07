@@ -230,3 +230,116 @@ describe("IfcImporter elevations and length unit (issue #380)", () => {
     CONVERSION_TIMEOUT,
   );
 });
+
+/** A spatial chain Site > parent > part with one element under the part. */
+function spatialChainFile(parentLine: string, partLine: string, element: string) {
+  return ifcFile("IFC4X3_ADD2", [
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#3=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#4=IFCAXIS2PLACEMENT3D(#3,$,$);",
+    "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);",
+    "#6=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#5,$,.MODEL_VIEW.,$);",
+    "#7=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,(#5),#2);",
+    "#10=IFCLOCALPLACEMENT($,#4);",
+    "#11=IFCSITE('0000000000000000000002',$,'Site',$,$,#10,$,$,$,$,$,$,$,$);",
+    "#12=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#7,(#11));",
+    "#15=IFCLOCALPLACEMENT(#10,#4);",
+    parentLine,
+    "#19=IFCLOCALPLACEMENT(#15,#4);",
+    partLine,
+    "#21=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#11,(#16));",
+    "#22=IFCRELAGGREGATES('0000000000000000000007',$,$,$,#16,(#20));",
+    "#23=IFCCARTESIANPOINT((0.,0.));",
+    "#24=IFCAXIS2PLACEMENT2D(#23,$);",
+    "#25=IFCRECTANGLEPROFILEDEF(.AREA.,$,#24,1.,1.);",
+    "#26=IFCDIRECTION((0.,0.,1.));",
+    "#29=IFCEXTRUDEDAREASOLID(#25,#4,#26,1.);",
+    "#30=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#29));",
+    "#31=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));",
+    "#34=IFCLOCALPLACEMENT(#19,#4);",
+    `#35=${element}('0000000000000000000008',$,'Element',$,$,#34,#31,$);`,
+    "#36=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000009',$,$,$,(#35),#20);",
+  ]);
+}
+
+describe("IfcImporter IFC4X3 spatial elements (issue #381)", () => {
+  const cases: [string, string, string][] = [
+    [
+      "IFCROAD",
+      "#16=IFCROAD('0000000000000000000004',$,'Road',$,$,#15,$,$,$,$);",
+      "#20=IFCROADPART('0000000000000000000005',$,'Part',$,$,#19,$,$,$,$,$);",
+    ],
+    [
+      "IFCRAILWAY",
+      "#16=IFCRAILWAY('0000000000000000000004',$,'Railway',$,$,#15,$,$,$,$);",
+      "#20=IFCRAILWAYPART('0000000000000000000005',$,'Part',$,$,#19,$,$,$,$,$);",
+    ],
+    [
+      "IFCFACILITY",
+      "#16=IFCFACILITY('0000000000000000000004',$,'Facility',$,$,#15,$,$,$);",
+      "#20=IFCFACILITYPARTCOMMON('0000000000000000000005',$,'Part',$,$,#19,$,$,$,$,$);",
+    ],
+    [
+      "IFCMARINEFACILITY",
+      "#16=IFCMARINEFACILITY('0000000000000000000004',$,'Marine',$,$,#15,$,$,$,$);",
+      "#20=IFCMARINEPART('0000000000000000000005',$,'Part',$,$,#19,$,$,$,$,$);",
+    ],
+  ];
+
+  for (const [name, parentLine, partLine] of cases) {
+    test(
+      `${name} and its part are imported, and the element hangs below them`,
+      async () => {
+        const text = spatialChainFile(parentLine, partLine, "IFCBUILTELEMENT");
+        const { items } = await convert(text);
+        const categories = new Set(items.map((item) => item.category));
+        const partCategory = partLine.slice(4, partLine.indexOf("("));
+        expect(categories.has(name)).toBe(true);
+        expect(categories.has(partCategory)).toBe(true);
+        expect(categories.has("IFCBUILTELEMENT")).toBe(true);
+      },
+      CONVERSION_TIMEOUT,
+    );
+  }
+});
+
+describe("IfcImporter IFC2X3-only element classes (issue #365)", () => {
+  for (const name of [
+    "IFCELECTRICDISTRIBUTIONPOINT",
+    "IFCELECTRICALELEMENT",
+    "IFCEQUIPMENTELEMENT",
+  ]) {
+    test(
+      `${name} is imported`,
+      async () => {
+        const distributionFunction =
+          name === "IFCELECTRICDISTRIBUTIONPOINT" ? ",.ALARMPANEL.,$" : "";
+        const text = ifcFile("IFC2X3", [
+          "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+          "#2=IFCUNITASSIGNMENT((#1));",
+          "#3=IFCCARTESIANPOINT((0.,0.,0.));",
+          "#4=IFCAXIS2PLACEMENT3D(#3,$,$);",
+          "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);",
+          "#7=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,(#5),#2);",
+          "#10=IFCLOCALPLACEMENT($,#4);",
+          "#11=IFCBUILDINGSTOREY('0000000000000000000002',$,'Storey',$,$,#10,$,$,.ELEMENT.,0.);",
+          "#12=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#7,(#11));",
+          "#23=IFCCARTESIANPOINT((0.,0.));",
+          "#24=IFCAXIS2PLACEMENT2D(#23,$);",
+          "#25=IFCRECTANGLEPROFILEDEF(.AREA.,$,#24,1.,1.);",
+          "#26=IFCDIRECTION((0.,0.,1.));",
+          "#29=IFCEXTRUDEDAREASOLID(#25,#4,#26,1.);",
+          "#30=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#29));",
+          "#31=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));",
+          "#34=IFCLOCALPLACEMENT(#10,#4);",
+          `#35=${name}('0000000000000000000008',$,'Element',$,$,#34,#31,$${distributionFunction});`,
+          "#36=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000009',$,$,$,(#35),#11);",
+        ]);
+        const { items } = await convert(text);
+        expect(itemsOf(items, name)).toHaveLength(1);
+      },
+      CONVERSION_TIMEOUT,
+    );
+  }
+});
