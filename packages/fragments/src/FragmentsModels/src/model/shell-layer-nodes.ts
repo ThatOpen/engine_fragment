@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isThreeWebGPUBuild, threeWebGPUExport } from "./three-runtime";
 import { classicGhostOpacity, trackGhostOpacity } from "./ghost-opacity";
 
 /**
@@ -61,9 +62,9 @@ export interface ShellLayerNodes {
 
 /** The TSL namespace, or nothing at all when this is the WebGL build. */
 const layerTsl = () => {
-  const tsl = (THREE as any).TSL;
+  const tsl = threeWebGPUExport("TSL");
   const canRun =
-    typeof (THREE as any).WebGPURenderer === "function" &&
+    isThreeWebGPUBuild() &&
     tsl &&
     typeof tsl.Fn === "function" &&
     typeof tsl.textureLoad === "function" &&

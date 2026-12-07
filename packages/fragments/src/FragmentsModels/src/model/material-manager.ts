@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isThreeWebGPUBuild, threeWebGPUExport } from "./three-runtime";
 import { LineMaterialParameters } from "three/examples/jsm/lines/LineMaterial.js";
 import {
   ObjectClass,
@@ -61,8 +62,7 @@ const GHOST_TEX_WIDTH = 2048;
  * `three` to `three/webgpu`). Detected on the namespace, never by importing
  * `three/webgpu` or `three/tsl`, so WebGL pages do not load the WebGPU graph.
  */
-const isWebGPUBuild = () =>
-  typeof (THREE as any).WebGPURenderer === "function";
+const isWebGPUBuild = isThreeWebGPUBuild;
 
 export class MaterialManager {
   readonly list = new DataMap<number, BIMMaterial>();
@@ -563,8 +563,8 @@ export class MaterialManager {
    * capture does for its translucent phase; an opaque shell writes it as is.
    */
   private setupFaceMrt(material: THREE.MeshLambertMaterial) {
-    const tsl = (THREE as any).TSL;
-    if (!tsl?.output || !(THREE as any).MRTNode) return;
+    const tsl = threeWebGPUExport("TSL");
+    if (!tsl?.output || !threeWebGPUExport("MRTNode")) return;
     (material as any).mrtNode = targetAwareMRT({
       output: tsl.output,
       face: tsl.vec4(tsl.attribute("color", "vec3"), 0),

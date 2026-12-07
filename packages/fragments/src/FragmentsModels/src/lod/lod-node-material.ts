@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { threeWebGPUExport } from "../model/three-runtime";
 import { LineMaterialParameters } from "three/examples/jsm/lines/LineMaterial.js";
 import {
   classicGhostOpacity,
@@ -36,7 +37,7 @@ import {
 // barrel makes every WebGL page pay. The placeholder base keeps the module
 // loadable everywhere; the class is only ever CONSTRUCTED under three.webgpu
 // (MaterialManager checks first).
-const NodeMaterialBase: any = (THREE as any).NodeMaterial ?? class {};
+const NodeMaterialBase: any = threeWebGPUExport("NodeMaterial") ?? class {};
 
 export class LodNodeMaterial extends NodeMaterialBase {
   readonly isLodMaterial = true;
@@ -122,7 +123,7 @@ export class LodNodeMaterial extends NodeMaterialBase {
   constructor(parameters: LineMaterialParameters) {
     super();
 
-    const T = (THREE as any).TSL;
+    const T = threeWebGPUExport("TSL");
     const {
       uniform,
       attribute,

@@ -18,15 +18,16 @@
 //
 // NO STATIC IMPORT OF `three/webgpu` OR `three/tsl`: fragments' material manager runs on WebGL pages too,
 // and those imports would drag the WebGPU module graph into them. The classes are looked up on the `three`
-// namespace the first time an MRT is asked for, which only happens when `three` resolves to three.webgpu.
+// namespace (by name, see three-runtime.ts) the first time an MRT is asked for, which only happens when `three` resolves to three.webgpu.
 
-import * as THREE from "three";
+import { threeWebGPUExport } from "./three-runtime";
 
 let TargetAwareMRTNode: any = null;
 
 function nodeClass() {
   if (TargetAwareMRTNode) return TargetAwareMRTNode;
-  const { MRTNode, OutputStructNode } = THREE as any;
+  const MRTNode = threeWebGPUExport("MRTNode");
+  const OutputStructNode = threeWebGPUExport("OutputStructNode");
   TargetAwareMRTNode = class extends MRTNode {
     static warned = false;
 
@@ -41,7 +42,7 @@ function nodeClass() {
       const convert = (node: any, index: number) =>
         typeof builder.getOutputType === "function"
           ? node.convert(builder.getOutputType(index))
-          : (THREE as any).TSL.vec4(node);
+          : threeWebGPUExport("TSL").vec4(node);
       const target = builder.renderer.getRenderTarget();
       const textures: any[] = target ? target.textures : [];
       const members: any[] = [];
