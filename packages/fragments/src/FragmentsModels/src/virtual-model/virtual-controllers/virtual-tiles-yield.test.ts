@@ -190,4 +190,19 @@ describe("tile generation yields", () => {
     await tiles.update(performance.now());
     expect(walked).toHaveBeenCalledTimes(1);
   });
+
+  test("a reclaimed highlight id handed out again is not taken as unchanged (#344)", async () => {
+    const virtual = model("small_test.frag");
+    await virtual.setupData();
+    const tiles = (virtual as any).tiles;
+    tiles._samples.setHighlight(0, 24);
+    expect(tiles.hasHighlightChanged(0, 24)).toBe(false);
+    // Nothing highlighted any more: the ids are reclaimed, and 24 will mean another definition.
+    tiles.forgetHighlights();
+    expect(tiles.hasHighlightChanged(0, 24)).toBe(true);
+    // Written again, it compares as usual.
+    tiles._samples.setHighlight(0, 24);
+    tiles._staleHighlight[0] = 0;
+    expect(tiles.hasHighlightChanged(0, 24)).toBe(false);
+  });
 });

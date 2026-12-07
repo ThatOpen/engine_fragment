@@ -75,6 +75,12 @@ export class VirtualTilesController {
   private readonly _virtualMeshes: VirtualMeshes = new Map();
   private readonly _meshConnection: MeshConnection;
   private readonly _samples: ItemConfigController;
+  /**
+   * Samples whose cached highlight id no longer means what it meant (#344): highlight ids are reclaimed when nothing is
+   * highlighted (`forgetHighlights`) and the same numbers handed out again for other definitions, so comparing ids alone said
+   * «unchanged» and the meshes kept the old colour. Compared as changed until the sample is written again.
+   */
+  private readonly _staleHighlight: Uint8Array;
   private readonly _tileIdGenerator = new CRC();
   private readonly _tiles = new Map<number, TileData>();
   private readonly _tilesChanged = new Set<number>();
@@ -173,6 +179,7 @@ export class VirtualTilesController {
     this.meshes = data.model.meshes() as Meshes;
     this._sampleAmount = this.meshes.samplesLength();
     this._samples = new ItemConfigController(this._sampleAmount);
+    this._staleHighlight = new Uint8Array(this._sampleAmount);
     this._samplesDimensions = new Int32Array(this._sampleAmount);
     this._sampleLodClass = new Uint8Array(this._sampleAmount);
     this._sampleLodState = new Uint8Array(this._sampleAmount);
@@ -182,6 +189,16 @@ export class VirtualTilesController {
     this._tileBySample = new Array(this._sampleAmount);
     this._lodBySample = new Array(this._sampleAmount);
     this.init();
+  }
+
+  /**
+   * The highlight ids were reclaimed (`VirtualMaterialController.reclaimHighlights`): every sample that held one is compared as
+   * changed on the next pass, whatever number it gets now (#344).
+   */
+  forgetHighlights() {
+    for (let id = 0; id < this._sampleAmount; id++) {
+      if (this._samples.getHighlight(id) !== 0) this._staleHighlight[id] = 1;
+    }
   }
 
   restart() {
@@ -969,6 +986,7 @@ export class VirtualTilesController {
   }
 
   private hasHighlightChanged(id: number, highlight: number) {
+    if (this._staleHighlight[id] === 1) return true;
     const currentHighlight = this._samples.getHighlight(id);
     return highlight !== currentHighlight;
   }
@@ -1043,6 +1061,7 @@ export class VirtualTilesController {
   private setSample(id: number, vis: boolean, high: number, lod: CurrentLod) {
     this._samples.setVisible(id, vis);
     this._samples.setHighlight(id, high);
+    this._staleHighlight[id] = 0;
     const tileIds = this.getTileIds(id, lod);
     if (tileIds === undefined) return;
     MiscHelper.forEach(tileIds, (tileId) => {

@@ -40,6 +40,8 @@ export class HighlightHelper {
     }
     if (nothingHighlighted) {
       model.materials.reclaimHighlights();
+      // The same ids will be handed out again for other definitions: the tiles must not take a number they cached as unchanged (#344).
+      model.tiles.forgetHighlights();
     }
     model.tiles.restart();
   }
