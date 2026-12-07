@@ -871,6 +871,11 @@ export class VirtualFragmentsModel {
     return EditUtils.getItemSnapData(this, itemId);
   }
 
+  /** See `FragmentsModel.retainItems`. */
+  retainItems(localIds: number[] | null) {
+    this.tiles.setRetainedItems(localIds ? this.properties.getItemIdsFromLocalIds(localIds) : null);
+  }
+
   setLodMode(lodMode: LodMode) {
     this.tiles.setLodMode(lodMode);
   }

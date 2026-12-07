@@ -787,6 +787,17 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Sets the LOD / culling mode of the model.
    * @param lodMode - The LOD / culling mode to set.
    */
+  /**
+   * Keeps the realized geometry tiles of these items when the tile cache goes over its memory budget, so what an app
+   * draws from them (an outline of the selection, a hover preview) stays when the camera moves away. Bounded: they are
+   * kept while the memory stays under 1.25 × the budget. Opt-in: pass the items to keep, `null` to keep none (the default).
+   * Tiles not realized yet (an item selected from afar) are not created by this.
+   * @param localIds - The local ids of the items to keep, or `null`.
+   */
+  retainItems(localIds: number[] | null) {
+    return this._invoke("retainItems", [localIds]) as Promise<void>;
+  }
+
   setLodMode(lodMode: LodMode) {
     return this._viewManager.setLodMode(this, lodMode);
   }

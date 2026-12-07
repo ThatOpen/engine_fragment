@@ -922,9 +922,9 @@ export class VirtualTilesController {
     return MultiBufferData.get(tile.visibilities!, locations, filter);
   }
 
-  private memoryOverflow() {
+  private memoryOverflow(factor = 1) {
     const current = VirtualTilesController._graphicMemoryConsumed;
-    const available = this._virtualView.graphicThreshold;
+    const available = this._virtualView.graphicThreshold * factor;
     return current > available;
   }
 
@@ -1117,7 +1117,33 @@ export class VirtualTilesController {
     const invisible = tile.visibilities.fullOf(false);
     const noHighlight = tile.highlights.fullOf(0);
     const memoryOverflow = this.memoryOverflow();
-    return invisible && noHighlight && memoryOverflow;
+    if (!(invisible && noHighlight && memoryOverflow)) return false;
+    // A retained item's tile stays while the memory over budget is within RETAIN_SHARE of it (#303).
+    if (this._retainedItems.size && this.holdsRetained(tile) && !this.memoryOverflow(1 + VirtualTilesController.RETAIN_SHARE)) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Items whose realized tiles are kept when the tile cache is over budget (`FragmentsModel.retainItems`): an app that
+   * draws them from the tiles' geometry (an outline of the selection) keeps it when the camera moves away (#303).
+   * Bounded: kept only while the memory used stays under (1 + RETAIN_SHARE) × the budget. Empty by default: nothing changes.
+   */
+  setRetainedItems(itemIds: Iterable<number> | null) {
+    this._retainedItems = new Set(itemIds ?? []);
+  }
+
+  /** How much over the memory budget the tiles of retained items may keep the cache (a share of the budget). */
+  static RETAIN_SHARE = 0.25;
+
+  private _retainedItems = new Set<number>();
+
+  private holdsRetained(tile: TileData) {
+    for (const [sample] of tile.sampleLocation) {
+      if (this._retainedItems.has(this.itemId(sample))) return true;
+    }
+    return false;
   }
 
   private checkTileMemoryOverflow(tileId: number, tileData: TileData) {
