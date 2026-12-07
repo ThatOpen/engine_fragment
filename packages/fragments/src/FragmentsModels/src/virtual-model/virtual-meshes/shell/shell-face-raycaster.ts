@@ -353,16 +353,14 @@ export class ShellFaceRaycaster {
       }
     }
 
-    const a = new THREE.Vector3();
-    const b = new THREE.Vector3();
-    const c = new THREE.Vector3();
-    a.set(points[0], points[1], points[2]);
-    b.set(points[3], points[4], points[5]);
-    c.set(points[6], points[7], points[8]);
-    const tri = new THREE.Triangle();
-    tri.set(a, b, c);
-    const normal = new THREE.Vector3();
-    tri.getNormal(normal);
+    // The normal of the whole outer contour: its first three points may be
+    // collinear, and their normal would project the face onto the wrong
+    // plane, where earcut finds no triangles (#369).
+    const normal = FaceUtils.getPolygonNormal(
+      points,
+      outer.length,
+      new THREE.Vector3(),
+    );
 
     const [dim1, dim2] = FaceUtils.getEarcutDimensions(normal);
 
