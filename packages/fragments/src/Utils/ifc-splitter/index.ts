@@ -3,14 +3,19 @@
 /* eslint-disable no-cond-assign */
 
 import { Event } from "../event";
+// Only modules without a web-ifc import: importing the splitter must not
+// bundle web-ifc (#378).
 import {
   extractArgsString,
   extractLineMeta,
   extractRefs,
   parseHashRef,
   splitIfcArgs,
-} from "../ifc-parsing-utils";
-import { streamAsyncIterator } from "../ifc-stream";
+} from "../ifc-line-utils";
+import { streamAsyncIterator } from "../ifc-decoder-stream";
+
+// So `@thatopen/fragments/ifc-splitter` alone is enough to read a file.
+export { IfcDecoderStream } from "../ifc-decoder-stream";
 
 // ---------------------------------------------------------------------------
 // Exported interfaces

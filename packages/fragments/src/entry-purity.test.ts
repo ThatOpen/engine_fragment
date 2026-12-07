@@ -47,4 +47,38 @@ describe("package entry purity (issue #298)", () => {
     expect(inputs.filter((file) => /fragments-thread/.test(file))).toEqual([]);
     expect(output).not.toMatch(/globalThis\.onmessage/);
   }, 60000);
+
+  // Issue #378: the splitter only works on text, so importing it, from its
+  // own module or from the package entry, must not bundle web-ifc.
+  for (const [name, contents] of [
+    [
+      "the splitter module",
+      `import { IfcSplitter, IfcDecoderStream } from "./Utils/ifc-splitter";
+export const s = [IfcSplitter, IfcDecoderStream];`,
+    ],
+    [
+      "the package entry",
+      `import { IfcSplitter, IfcDecoderStream } from "./index";
+export const s = [IfcSplitter, IfcDecoderStream];`,
+    ],
+  ]) {
+    test(`a splitter-only bundle from ${name} contains no web-ifc (issue #378)`, async () => {
+      const require = createRequire(import.meta.url);
+      const esbuild = require("esbuild");
+      const result = await esbuild.build({
+        stdin: { contents, resolveDir: here, loader: "ts" },
+        bundle: true,
+        write: false,
+        metafile: true,
+        format: "esm",
+        external: ["three", "three/*"],
+        define: { __FRAGMENTS_VERSION__: '"test"' },
+        logLevel: "silent",
+      });
+      const [bundle] = Object.values(result.metafile.outputs) as any[];
+      const inputs = Object.keys(bundle.inputs);
+      expect(inputs.filter((file) => /web-ifc/.test(file))).toEqual([]);
+      expect(inputs.some((file) => /ifc-splitter/.test(file))).toBe(true);
+    }, 60000);
+  }
 });

@@ -34,6 +34,11 @@
     "./inline": {
       "import": "./dist/inline.mjs",
       "default": "./dist/inline.mjs"
+    },
+    "./ifc-splitter": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/Utils/ifc-splitter/index.mjs",
+      "default": "./dist/Utils/ifc-splitter/index.mjs"
     }
   },
   "files": [

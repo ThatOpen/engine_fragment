@@ -3,7 +3,7 @@ import { openAsBlob } from "fs";
 import { mkdir, open } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Writable } from "node:stream";
-import { IfcDecoderStream } from "../ifc-stream";
+import { IfcDecoderStream } from "../ifc-decoder-stream";
 import { IfcSplitter, IfcSplitterConfig } from "./index";
 
 export class IfcSplitterNode extends IfcSplitter {
