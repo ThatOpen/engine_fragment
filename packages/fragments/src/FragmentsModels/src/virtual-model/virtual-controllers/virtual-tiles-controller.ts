@@ -63,6 +63,9 @@ export class VirtualTilesController {
   meshes: Meshes;
   tilesUpdated = false;
 
+  /** `generate` is still building the tiles (it yields between steps): updates wait for it, see `update`. */
+  private _generating = false;
+
   private static _graphicMemoryConsumed = 0;
 
   private readonly _sampleAmount: number;
@@ -216,6 +219,18 @@ export class VirtualTilesController {
   }
 
   async generate(
+    onProgress?: (progress: number) => void,
+    throwIfAborted?: () => void,
+  ) {
+    this._generating = true;
+    try {
+      await this.generateTiles(onProgress, throwIfAborted);
+    } finally {
+      this._generating = false;
+    }
+  }
+
+  private async generateTiles(
     onProgress?: (progress: number) => void,
     throwIfAborted?: () => void,
   ) {
@@ -440,6 +455,13 @@ export class VirtualTilesController {
   }
 
   async update(time: number) {
+    // Not while `generate` is still building the tiles (#352): it yields between steps, and their visibilities
+    // and highlights only exist once it ends, so an update in one of those yields threw «Malformed tile!» as an
+    // unhandled rejection. The update is only answered; the next one after the load does the work.
+    if (this._generating) {
+      this.notifyUpdateFinished();
+      return;
+    }
     this.updateTiles(time);
     for (const tileId of this._tilesChanged) {
       const tile = this._tiles.get(tileId) as TileData;

@@ -168,4 +168,26 @@ describe("tile generation yields", () => {
     expect(timerYields()).toBe(3);
     expect(progress.length).toBe(3);
   });
+
+  test("an update that arrives while the tiles are still being built does not touch them (#352)", async () => {
+    // Their visibilities and highlights only exist once generation ends; an update in one of its yields
+    // (a timed redraw, or the app's update()) read them and threw «Malformed tile!».
+    const virtual = model("school_arq.frag");
+    const tiles = (virtual as any).tiles;
+    const walked = vi.spyOn(tiles, "updateTiles");
+    const updates: Promise<void>[] = [];
+    let first = true;
+    await virtual.setupData(() => {
+      if (first) {
+        first = false;
+        updates.push(Promise.resolve().then(() => tiles.update(performance.now())));
+      }
+    });
+    await Promise.all(updates);
+    expect(updates.length).toBe(1);
+    expect(walked).not.toHaveBeenCalled();
+    // Once built, an update walks the tiles again.
+    await tiles.update(performance.now());
+    expect(walked).toHaveBeenCalledTimes(1);
+  });
 });
