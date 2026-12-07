@@ -16,7 +16,8 @@ function fakeModel() {
   const invoke = vi.fn(async () => "answer");
   const model = Object.create(FragmentsModel.prototype) as any;
   Object.assign(model, {
-    modelId: "m",
+    // `modelId` is read from the model's object name.
+    object: Object.assign(new THREE.Object3D(), { name: "m" }),
     threads: { invoke },
     _setupManager: { setup: () => setupDone },
     _bbox: new THREE.Box3(),

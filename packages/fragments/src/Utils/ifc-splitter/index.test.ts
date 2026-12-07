@@ -197,8 +197,7 @@ test("spatialTypes decides what is shared across every group", async () => {
     "#3=IFCBUILDINGSTOREY('guid3',$,$,$,$,#1,$,$,$,$);",
     "ENDSEC;",
     "END-ISO-10303-21;",
-  ].join("
-");
+  ].join("\n");
   const [byDefault, none] = await Promise.all(
     [undefined, { spatialTypes: [] }].map(async (config) => {
       const io = new MemoryIO(source);

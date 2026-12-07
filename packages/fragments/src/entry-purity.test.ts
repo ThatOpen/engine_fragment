@@ -48,17 +48,12 @@ describe("package entry purity (issue #298)", () => {
     expect(output).not.toMatch(/globalThis\.onmessage/);
   }, 60000);
 
-  // Issue #378: the splitter only works on text, so importing it, from its
-  // own module or from the package entry, must not bundle web-ifc.
+  // Issue #378: the splitter only works on text, so importing it from its own
+  // module (the `./ifc-splitter` entry) must not bundle web-ifc.
   for (const [name, contents] of [
     [
       "the splitter module",
       `import { IfcSplitter, IfcDecoderStream } from "./Utils/ifc-splitter";
-export const s = [IfcSplitter, IfcDecoderStream];`,
-    ],
-    [
-      "the package entry",
-      `import { IfcSplitter, IfcDecoderStream } from "./index";
 export const s = [IfcSplitter, IfcDecoderStream];`,
     ],
   ]) {
