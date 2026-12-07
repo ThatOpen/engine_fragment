@@ -96,7 +96,7 @@ export class LodHelper {
 
   static setLodFilter(geometry: LODGeometry, data: any): void {
     const itemFilter = geometry.getItemFilter();
-    const bufferData = itemFilter.array as Uint8Array;
+    const bufferData = itemFilter.array as Float32Array;
 
     for (let i = 0; i < data.position.length; ++i) {
       const first = data.position[i] / 2;
@@ -112,7 +112,7 @@ export class LodHelper {
 
   static setLodHighlight(geometry: LODGeometry, data: any): void {
     const itemFilter = geometry.getItemFilter();
-    const bufferData = itemFilter.array as Uint8Array;
+    const bufferData = itemFilter.array as Float32Array;
 
     for (let i = 0; i < data.position.length; ++i) {
       const first = data.position[i] / 2;
@@ -261,7 +261,10 @@ export class LodHelper {
     if (itemFilter) {
       itemFilter.array.fill(0);
     } else {
-      itemFilter = new THREE.InstancedBufferAttribute(new Uint8Array(size), 1);
+      // Float, as both LOD materials read it (`attribute float itemFilter`, TSL `attribute("itemFilter", "float")`):
+      // a Uint8Array made three's WebGL2 backend of the WebGPURenderer declare it as an integer input and bind it
+      // as a float, and every instanced LOD draw was dropped with INVALID_OPERATION (#359). 3 more bytes per instance.
+      itemFilter = new THREE.InstancedBufferAttribute(new Float32Array(size), 1);
       lodGeometry.setAttribute("itemFilter", itemFilter);
     }
     return itemFilter;
