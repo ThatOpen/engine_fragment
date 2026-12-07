@@ -122,7 +122,11 @@ export class IfcPropertyProcessor {
       throw new Error("Fragments: No data provided");
     }
 
-    if (this._serializer.replaceStoreyElevation) {
+    // Both replacements write metres, so both need the factor (#380).
+    if (
+      this._serializer.replaceStoreyElevation ||
+      this._serializer.replaceSiteElevation
+    ) {
       await this.setLengthUnitsFactor();
     }
 

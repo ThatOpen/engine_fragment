@@ -68,24 +68,105 @@ export class FragmentsIfcUtils {
         const value = unit.UnitType?.value;
         if (value !== "LENGTHUNIT") continue;
 
-        let factor = 1;
-        let unitValue = 1;
-        if (unit.Name.value === "METRE") unitValue = 1;
-        if (unit.Name.value === "FOOT") unitValue = 0.3048;
-
-        if (unit.Prefix?.value === "MILLI") {
-          factor = 0.001;
-        } else if (unit.Prefix?.value === "CENTI") {
-          factor = 0.01;
-        } else if (unit.Prefix?.value === "DECI") {
-          factor = 0.1;
-        }
-
-        result = unitValue * factor;
+        result = this.getLengthUnitFactor(ifcApi, modelId, unit, 0);
       }
     }
 
     return result;
+  }
+
+  /** Factor of every IfcSIPrefix (#380: only MILLI, CENTI and DECI were known). */
+  private static readonly _siPrefixes: Record<string, number> = {
+    EXA: 1e18,
+    PETA: 1e15,
+    TERA: 1e12,
+    GIGA: 1e9,
+    MEGA: 1e6,
+    KILO: 1e3,
+    HECTO: 1e2,
+    DECA: 1e1,
+    DECI: 1e-1,
+    CENTI: 1e-2,
+    MILLI: 1e-3,
+    MICRO: 1e-6,
+    NANO: 1e-9,
+    PICO: 1e-12,
+    FEMTO: 1e-15,
+    ATTO: 1e-18,
+  };
+
+  /**
+   * Known conversion based length units. Read by name first, as FOOT always
+   * was, so files whose ConversionFactor is wrong keep converting the same.
+   */
+  private static readonly _namedLengthUnits: Record<string, number> = {
+    FOOT: 0.3048,
+    INCH: 0.0254,
+    YARD: 0.9144,
+    MILE: 1609.344,
+  };
+
+  /**
+   * The factor that converts one length unit (IfcSIUnit or
+   * IfcConversionBasedUnit) to metres.
+   */
+  private static getLengthUnitFactor(
+    ifcApi: WEBIFC.IfcAPI,
+    modelId: number,
+    unit: any,
+    depth: number,
+  ): number {
+    const name = this.unwrap(unit?.Name);
+    const named =
+      typeof name === "string"
+        ? this._namedLengthUnits[name.toUpperCase()]
+        : undefined;
+
+    if (named !== undefined) return named;
+
+    // IfcConversionBasedUnit: ConversionFactor is an IfcMeasureWithUnit,
+    // value x factor of its own unit. Depth guards against cyclic files.
+    const conversion = unit?.ConversionFactor;
+    if (conversion && depth < 4) {
+      try {
+        const measureId = this.unwrap(conversion);
+        const measure =
+          typeof measureId === "number"
+            ? ifcApi.GetLine(modelId, measureId)
+            : conversion;
+        const amount = Number(this.unwrap(measure?.ValueComponent));
+        const unitId = this.unwrap(measure?.UnitComponent);
+        if (Number.isFinite(amount) && amount > 0) {
+          const baseUnit =
+            typeof unitId === "number"
+              ? ifcApi.GetLine(modelId, unitId)
+              : undefined;
+          const base = baseUnit
+            ? this.getLengthUnitFactor(ifcApi, modelId, baseUnit, depth + 1)
+            : 1;
+          return amount * base;
+        }
+      } catch {
+        // Falls back to the SI prefix below.
+      }
+    }
+
+    // IfcSIUnit: the only SI length unit is the metre, scaled by its prefix.
+    const prefix = this.unwrap(unit?.Prefix);
+    if (typeof prefix === "string" && prefix in this._siPrefixes) {
+      return this._siPrefixes[prefix];
+    }
+    return 1;
+  }
+
+  private static unwrap(value: any): any {
+    let current = value;
+    for (let i = 0; i < 4; i++) {
+      if (current === null || current === undefined) return current;
+      if (typeof current !== "object" || !("value" in current)) break;
+      current = current.value;
+    }
+    return current;
   }
 
   private static getAbsolutePlacementRecursively(
