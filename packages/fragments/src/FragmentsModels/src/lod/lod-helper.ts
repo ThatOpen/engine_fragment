@@ -33,6 +33,30 @@ export class LodHelper {
     this.setupFinish(onFinish, dataBuffer);
     lodGeometry.setAttribute("itemFirst", itemFirst);
     lodGeometry.setAttribute("itemLast", itemLast);
+    this.setLodInstanceCount(lodGeometry, data);
+  }
+
+  /**
+   * The number of line instances a LOD geometry draws, set from its segments. Left at `Infinity`, the WebGL renderer
+   * clamps it to the attributes, but the WebGPU renderer issued `drawIndexed(18, Infinity)` and drew nothing. Also bound
+   * to the LAST filled segment: the buffer is sized to the reserved count, and an empty tail of (0,0,0) or non-finite
+   * slots would be drawn as streaks to the origin. Only the tail is trimmed (no reorder), so the per-instance item filter
+   * keeps its mapping.
+   */
+  private static setLodInstanceCount(geometry: THREE.InstancedBufferGeometry, data: Float32Array) {
+    const ok = (v: number) => Number.isFinite(v);
+    const zero = (x: number, y: number, z: number) => x === 0 && y === 0 && z === 0;
+    const n = data.length - (data.length % 6);
+    let last = -6; // → 0 instances when no segment is valid
+    for (let o = n - 6; o >= 0; o -= 6) {
+      const fx = data[o], fy = data[o + 1], fz = data[o + 2];
+      const lx = data[o + 3], ly = data[o + 4], lz = data[o + 5];
+      if (zero(fx, fy, fz) || zero(lx, ly, lz)) continue;
+      if (!ok(fx) || !ok(fy) || !ok(fz) || !ok(lx) || !ok(ly) || !ok(lz)) continue;
+      last = o;
+      break;
+    }
+    geometry.instanceCount = last / 6 + 1;
   }
 
   static setLodVisibility(lodGeometry: LODGeometry, visible: any): void {
