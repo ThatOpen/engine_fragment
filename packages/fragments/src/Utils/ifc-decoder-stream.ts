@@ -116,7 +116,7 @@ export async function* streamAsyncIterator<T>(stream: ReadableStream<T>) {
     }
   } finally {
     // On the abnormal path (`break`, `throw`, or an early `return` from the
-    // consumer) the source is still open — cancel it so the underlying file
+    // consumer) the source is still open: cancel it so the underlying file
     // handle / socket is released instead of waiting for GC.
     if (!drained) await reader.cancel().catch(() => {});
     reader.releaseLock();
