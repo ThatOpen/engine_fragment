@@ -343,3 +343,49 @@ describe("IfcImporter IFC2X3-only element classes (issue #365)", () => {
     );
   }
 });
+
+describe("IfcImporter includeMaterialProfileDefinitions (issue #373)", () => {
+  const text = ifcFile("IFC4", [
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#3=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#4=IFCAXIS2PLACEMENT3D(#3,$,$);",
+    "#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#4,$);",
+    "#7=IFCPROJECT('0000000000000000000001',$,'Project',$,$,$,$,(#5),#2);",
+    "#23=IFCCARTESIANPOINT((0.,0.));",
+    "#24=IFCAXIS2PLACEMENT2D(#23,$);",
+    "#40=IFCMATERIAL('S235',$,$);",
+    "#41=IFCISHAPEPROFILEDEF(.AREA.,'HEA 200',#24,0.2,0.19,0.0065,0.01,0.018,$,$);",
+    "#42=IFCMATERIALPROFILE($,$,#40,#41,$,$);",
+    "#43=IFCMATERIALPROFILESET('HEA 200 S235',$,(#42),$);",
+    "#50=IFCRECTANGLEPROFILEDEF(.AREA.,'only extruded',#24,1.,1.);",
+  ]);
+
+  test("is off by default", () => {
+    expect(newImporter().includeMaterialProfileDefinitions).toBe(false);
+  });
+
+  test(
+    "imports no profile by default",
+    async () => {
+      const { items } = await convert(text);
+      expect(itemsOf(items, "IFCISHAPEPROFILEDEF")).toHaveLength(0);
+      expect(itemsOf(items, "IFCRECTANGLEPROFILEDEF")).toHaveLength(0);
+    },
+    CONVERSION_TIMEOUT,
+  );
+
+  test(
+    "imports only the profiles that material profiles reference",
+    async () => {
+      const { items } = await convert(text, (importer) => {
+        importer.includeMaterialProfileDefinitions = true;
+      });
+      const [profile] = itemsOf(items, "IFCISHAPEPROFILEDEF");
+      expect(profile?.localId).toBe(41);
+      expect(profile?.attributes.ProfileName).toBe("HEA 200");
+      expect(itemsOf(items, "IFCRECTANGLEPROFILEDEF")).toHaveLength(0);
+    },
+    CONVERSION_TIMEOUT,
+  );
+});

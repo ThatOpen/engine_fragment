@@ -180,6 +180,11 @@ export class IfcPropertyProcessor {
       });
     }
 
+    // Opt-in: the profiles that material profiles point to (#373)
+    if (this._serializer.includeMaterialProfileDefinitions) {
+      await this.processMaterialProfileDefinitions(classes);
+    }
+
     // Now process alignments
 
     const alignments = data.alignments;
@@ -243,6 +248,56 @@ export class IfcPropertyProcessor {
       relNamesVector,
       newMaxLocalID: this._maxLocalID,
     };
+  }
+
+  /**
+   * Imports the profile definitions referenced by the imported
+   * IfcMaterialProfile (`Profile`) and IfcProfileProperties
+   * (`ProfileDefinition`) items, and the profiles those are made of, instead
+   * of every profile of the file (#373).
+   */
+  private async processMaterialProfileDefinitions(classes: Set<number>) {
+    const ifcApi = await this.getIfcApi();
+    const imported = new Set(this.expressIDs);
+    const pending: number[] = [];
+
+    const handleId = (value: any) =>
+      value && typeof value === "object" && value.type === 5
+        ? (value.value as number)
+        : undefined;
+
+    const queue = (value: any) => {
+      const values = Array.isArray(value) ? value : [value];
+      for (const entry of values) {
+        const id = handleId(entry);
+        if (id === undefined || imported.has(id)) continue;
+        imported.add(id);
+        pending.push(id);
+      }
+    };
+
+    const sources: [number, string][] = [
+      [WEBIFC.IFCMATERIALPROFILE, "Profile"],
+      [WEBIFC.IFCPROFILEPROPERTIES, "ProfileDefinition"],
+    ];
+    for (const [sourceClass, attrName] of sources) {
+      if (!classes.has(sourceClass)) continue;
+      const ids = ifcApi.GetLineIDsWithType(0, sourceClass);
+      for (let i = 0; i < ids.size(); i++) {
+        const attrs = ifcApi.GetLine(0, ids.get(i)) as any;
+        if (attrs) queue(attrs[attrName]);
+      }
+    }
+
+    // Composite, derived and mirrored profiles are made of other profiles.
+    for (let i = 0; i < pending.length; i++) {
+      const attrs = ifcApi.GetLine(0, pending[i]) as any;
+      if (!attrs) continue;
+      queue(attrs.Profiles);
+      queue(attrs.ParentProfile);
+    }
+
+    if (pending.length > 0) await this.processItems(pending);
   }
 
   private async processItems(items: number[]) {
