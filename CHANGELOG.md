@@ -23,6 +23,22 @@
 * `split` now throws a `RangeError` unless `numGroups` is a positive integer. The previous 32-group ceiling is gone: group membership is no longer stored as a `1 << g` bitmask, so any number of splits is supported (bounded in practice by the process' open file descriptor limit, one per group).
 * `@thatopen/fragments` now requires node `>=20.11.0` (`fs.openAsBlob`, global web streams)
 
+## [3.7.0](https://github.com/ThatOpen/engine_fragment/compare/v3.6.0...v3.7.0) (2026-12-07)
+
+
+### Features
+
+* **fragments:** opt-in inline worker (@thatopen/fragments/inline, FragmentsModels.registerInlineWorker), from the beta; 3.6.1 ([#354](https://github.com/ThatOpen/engine_fragment/issues/354)) ([bc3f688](https://github.com/ThatOpen/engine_fragment/commit/bc3f6880d3698154349174954bc391e5345c3d19))
+* **IfcImporter:** opt-in MEP connectivity behind includeMepConnectivity ([#368](https://github.com/ThatOpen/engine_fragment/issues/368)) ([643d24e](https://github.com/ThatOpen/engine_fragment/commit/643d24e17d0842765744fe8f66b459a2ba734dbc))
+* **import:** expose source and retained IFC entity counts ([#353](https://github.com/ThatOpen/engine_fragment/issues/353)) ([bcf9a31](https://github.com/ThatOpen/engine_fragment/commit/bcf9a31cdb01dd0d7917c2d647586713aeff7760))
+
+
+### Bug Fixes
+
+* **fragments:** drop a disposed model's worker reply instead of starting a new worker ([#363](https://github.com/ThatOpen/engine_fragment/issues/363)) ([c5de77f](https://github.com/ThatOpen/engine_fragment/commit/c5de77fc129f3b3106dd38a9698f3d10214ab948))
+* **importer:** record coordinates for models without meshes ([#358](https://github.com/ThatOpen/engine_fragment/issues/358)) ([3facdb6](https://github.com/ThatOpen/engine_fragment/commit/3facdb6a66cd7ccbfd28c881cb8965b464ac9828))
+* **importer:** release the geometry read by the rebar swept disk check ([#361](https://github.com/ThatOpen/engine_fragment/issues/361)) ([1e8bbcb](https://github.com/ThatOpen/engine_fragment/commit/1e8bbcb17c2da98efdd7b46f1f5bba1fd782e25e))
+
 ## [3.4.0](https://github.com/ThatOpen/engine_fragment/compare/v3.3.2...v3.4.0) (2026-04-09)
 
 
