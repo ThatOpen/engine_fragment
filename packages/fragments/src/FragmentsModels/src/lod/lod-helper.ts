@@ -335,7 +335,8 @@ export class LodHelper {
   }
 
   // prettier-ignore
-  private static vertices = new THREE.Float32BufferAttribute(
+  /** @internal Shared by every LOD geometry (see LODGeometry.dispose). */
+  static readonly vertices = new THREE.Float32BufferAttribute(
     [
       -1, 2, 0, 
        1, 2, 0, 
@@ -350,7 +351,8 @@ export class LodHelper {
   );
 
   // prettier-ignore
-  private static indices = new THREE.Uint8BufferAttribute(
+  /** @internal Shared by every LOD geometry (see LODGeometry.dispose). */
+  static readonly indices = new THREE.Uint8BufferAttribute(
     [
       0, 2, 1, 
       2, 3, 1, 
