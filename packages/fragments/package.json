@@ -1,7 +1,7 @@
 {
   "name": "@thatopen/fragments",
   "description": "Simple geometric system built on top of Three.js to display 3D BIM data efficiently.",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "author": "That Open Company",
   "contributors": [
     "Antonio Gonzalez Viegas (https://github.com/agviegas)",
@@ -34,6 +34,11 @@
     "./inline": {
       "import": "./dist/inline.mjs",
       "default": "./dist/inline.mjs"
+    },
+    "./ifc-splitter": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/Utils/ifc-splitter/index.mjs",
+      "default": "./dist/Utils/ifc-splitter/index.mjs"
     }
   },
   "files": [

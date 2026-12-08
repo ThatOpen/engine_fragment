@@ -190,6 +190,19 @@ export class IfcImporter {
   includeMepConnectivity = false;
 
   /**
+   * Whether to import the profile definitions (`IfcProfileDef`) that material
+   * profiles point to, so an app can show a beam's cross-section (e.g.
+   * "HEA 200") next to its material.
+   * @remarks Off by default. When enabled, only the profiles referenced by an
+   * imported `IfcMaterialProfile` (`Profile`) or `IfcProfileProperties`
+   * (`ProfileDefinition`) are imported, plus the profiles those are made of,
+   * not every profile of the file (adding the profile classes to
+   * `classes.abstract` would also import the ones only used by extrusions).
+   * See issue #373.
+   */
+  includeMaterialProfileDefinitions = false;
+
+  /**
    * If set, ignores the items that are further away to the origin than this value.
    * Keep in mind that if your IFC is correctly georreferenced, this value should never
    * be too high. If it's too high, it's either because your file uses absolute coordinates,

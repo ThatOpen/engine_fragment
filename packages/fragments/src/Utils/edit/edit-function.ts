@@ -1345,6 +1345,11 @@ export function edit(
     if (itemsToDelete.has(currentId)) {
       continue;
     }
+    // Same filter as the local id table above: these rows are read by item
+    // index, so a delta must not write rows for items it leaves out (#367).
+    if (delta && !deltaItemIds.has(currentId)) {
+      continue;
+    }
     const current = model.attributes(i) as TFB.Attribute;
     const dataOffsets: number[] = [];
 

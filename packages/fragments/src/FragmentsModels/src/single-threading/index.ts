@@ -307,6 +307,17 @@ export class SingleThreadedFragmentsModel implements IFragmentsModel<false> {
 
   /**
    * Get geometry data for the specified items.
+   *
+   * The result has one entry per item that has geometry, not one per
+   * requested ID: IDs without geometry of their own are skipped (e.g. an IFC
+   * wall whose geometry belongs to its `IfcBuildingElementPart`s), so the
+   * entries are not aligned with `localIds`. Read the item of each entry from
+   * its `MeshData.localId`:
+   * ```ts
+   * const geometries = await model.getItemsGeometry([wall, layerA, layerB]);
+   * const byId = new Map(geometries.map((meshes) => [meshes[0].localId, meshes]));
+   * ```
+   *
    * @param localIds - The local IDs of the items to get geometry for.
    * @param lod - The level of detail for the geometry (optional).
    */

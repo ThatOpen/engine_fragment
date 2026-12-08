@@ -349,21 +349,33 @@ export class SectionGenerator {
 
     const trueIndices: number[] = [];
 
+    const closedShapes: number[][] = [];
     for (const [id, shape] of shapes) {
-      if (openShapes.has(id)) {
-        continue;
-      }
+      if (!openShapes.has(id)) closedShapes.push(shape);
+    }
 
+    // Inner contours are holes of the contour around them (#371). One
+    // contour, the usual case, is triangulated as it always was.
+    for (const { outer, holes } of SectionGenerator.nestContours(
+      closedShapes,
+      all2DVertices,
+    )) {
       const vertices: number[] = [];
+      const holeIndices: number[] = [];
       const indexMap = new Map();
       let counter = 0;
-      for (const index of shape) {
-        const vertex = all2DVertices[index];
-        vertices.push(vertex[0], vertex[1]);
-        indexMap.set(counter++, index);
+      for (const contour of [outer, ...holes]) {
+        if (contour !== outer) holeIndices.push(counter);
+        for (const index of contour) {
+          const vertex = all2DVertices[index];
+          vertices.push(vertex[0], vertex[1]);
+          indexMap.set(counter++, index);
+        }
       }
 
-      const result = earcut(vertices);
+      const result = holeIndices.length
+        ? earcut(vertices, holeIndices)
+        : earcut(vertices);
       for (const index of result) {
         const trueIndex = indexMap.get(index);
         if (trueIndex === undefined) {
@@ -374,6 +386,98 @@ export class SectionGenerator {
     }
 
     return trueIndices;
+  }
+
+  /**
+   * Groups closed contours into outer contours and their holes, by nesting
+   * depth (even-odd): a contour inside an outer contour is its hole, a contour
+   * inside that hole is an outer contour again, and so on. The parent of a
+   * contour is the smallest contour that contains it.
+   */
+  static nestContours(
+    contours: number[][],
+    points: { [index: number]: [number, number] },
+  ): { outer: number[]; holes: number[][] }[] {
+    if (contours.length < 2) {
+      return contours.map((outer) => ({ outer, holes: [] }));
+    }
+
+    const info = contours.map((contour) => {
+      let area = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i < contour.length; i++) {
+        const [x1, y1] = points[contour[i]];
+        const [x2, y2] = points[contour[(i + 1) % contour.length]];
+        area += x1 * y2 - x2 * y1;
+        if (x1 < minX) minX = x1;
+        if (y1 < minY) minY = y1;
+        if (x1 > maxX) maxX = x1;
+        if (y1 > maxY) maxY = y1;
+      }
+      return { contour, area: Math.abs(area) / 2, minX, minY, maxX, maxY };
+    });
+    info.sort((a, b) => b.area - a.area);
+
+    const inside = (x: number, y: number, contour: number[]) => {
+      let result = false;
+      for (let i = 0, j = contour.length - 1; i < contour.length; j = i++) {
+        const [xi, yi] = points[contour[i]];
+        const [xj, yj] = points[contour[j]];
+        if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+          result = !result;
+        }
+      }
+      return result;
+    };
+
+    const parents = new Array<number>(info.length).fill(-1);
+    const depths = new Array<number>(info.length).fill(0);
+    for (let i = 1; i < info.length; i++) {
+      const child = info[i];
+      // A vertex of the child, nudged towards its centre so it does not sit
+      // on a shared boundary.
+      const [vx, vy] = points[child.contour[0]];
+      const cx = (child.minX + child.maxX) / 2;
+      const cy = (child.minY + child.maxY) / 2;
+      const px = vx + (cx - vx) * 1e-3;
+      const py = vy + (cy - vy) * 1e-3;
+      // Sorted by area, so the first container found walking back is the
+      // smallest one.
+      for (let j = i - 1; j >= 0; j--) {
+        const parent = info[j];
+        if (parent.area <= child.area) continue;
+        if (
+          child.minX < parent.minX ||
+          child.minY < parent.minY ||
+          child.maxX > parent.maxX ||
+          child.maxY > parent.maxY
+        ) {
+          continue;
+        }
+        if (!inside(px, py, parent.contour)) continue;
+        parents[i] = j;
+        depths[i] = depths[j] + 1;
+        break;
+      }
+    }
+
+    const result: { outer: number[]; holes: number[][] }[] = [];
+    const resultIndex = new Map<number, number>();
+    for (let i = 0; i < info.length; i++) {
+      if (depths[i] % 2 === 0) {
+        resultIndex.set(i, result.length);
+        result.push({ outer: info[i].contour, holes: [] });
+      }
+    }
+    for (let i = 0; i < info.length; i++) {
+      if (depths[i] % 2 === 1) {
+        result[resultIndex.get(parents[i])!].holes.push(info[i].contour);
+      }
+    }
+    return result;
   }
 
   private updatePlane2DCoordinateSystem() {

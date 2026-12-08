@@ -410,12 +410,7 @@ export class ElementsHelper {
       return null;
     }
 
-    const itemIndices: number[] = [];
-    for (let i = 0; i < requests.length; i++) {
-      if (requests[i].type === EditRequestType.CREATE_ITEM) {
-        itemIndices.push(i);
-      }
-    }
+    const itemIndices = createdItemIdIndices(requests);
 
     const result = await this._fragments.editor.edit(modelId, requests);
 
@@ -642,4 +637,23 @@ export class ElementsHelper {
       },
     };
   }
+}
+
+/**
+ * For each CREATE_ITEM request, its position in the ids `editor.edit` returns.
+ * Those ids only cover the requests that get a new local id, so a created
+ * item is found by its position among them, not in the whole batch: queued
+ * deletions already have their id (#346).
+ */
+export function createdItemIdIndices(requests: EditRequest[]) {
+  const itemIndices: number[] = [];
+  let newIdIndex = 0;
+  for (const request of requests) {
+    if (isIndexRequest(request) || request.localId !== undefined) continue;
+    if (request.type === EditRequestType.CREATE_ITEM) {
+      itemIndices.push(newIdIndex);
+    }
+    newIdIndex++;
+  }
+  return itemIndices;
 }

@@ -40,6 +40,7 @@ import {
 import { VirtualBoxController } from "../bounding-boxes";
 
 import { Model } from "../../../Schema";
+import { assertReadableLayout } from "./legacy-layout";
 import { Connection } from "../multithreading/connection";
 
 import {
@@ -920,7 +921,10 @@ export class VirtualFragmentsModel {
   private setupModel(data: ArrayBuffer) {
     const uintArray = new Uint8Array(data);
     const byteBuffer = new ByteBuffer(uintArray);
-    return Model.getRootAsModel(byteBuffer);
+    const model = Model.getRootAsModel(byteBuffer);
+    // A 3.0/3.1 file is misread rather than failing: say so instead.
+    assertReadableLayout(model);
+    return model;
   }
 
   private _onTransferMaterial = (data: any, trans: any) => {

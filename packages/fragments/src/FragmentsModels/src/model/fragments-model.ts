@@ -256,17 +256,25 @@ export class FragmentsModel implements IFragmentsModel<true> {
    *   loaded model without a blank frame.
    */
   async dispose(options?: { keepInScene?: boolean }) {
-    this._isLoaded = false;
-    this.visibleItems.clear();
-    this.onViewUpdated.reset();
-    await this._dataManager.dispose(
-      this,
-      this._meshManager,
-      this._alignmentsManager,
-      this._gridsManager,
-      options,
-    );
+    // Once: a second call (an editor reset after the model was disposed by hand, two owners tearing down the same
+    // model) waits for the first instead of releasing everything again, which threw in GridsManager.dispose.
+    if (this._disposing) return this._disposing;
+    this._disposing = (async () => {
+      this._isLoaded = false;
+      this.visibleItems.clear();
+      this.onViewUpdated.reset();
+      await this._dataManager.dispose(
+        this,
+        this._meshManager,
+        this._alignmentsManager,
+        this._gridsManager,
+        options,
+      );
+    })();
+    return this._disposing;
   }
+
+  private _disposing: Promise<void> | null = null;
 
   /**
    * Finalize a deferred dispose. Removes the THREE object from its parent,
@@ -499,6 +507,16 @@ export class FragmentsModel implements IFragmentsModel<true> {
    *
    * The returned data is structured as an array of arrays of `MeshData`,
    * which contains the necessary information to reconstruct a `THREE.BufferGeometry`.
+   *
+   * The result has one entry per item that has geometry, not one per
+   * requested ID: IDs without geometry of their own are skipped (e.g. an IFC
+   * wall whose geometry belongs to its `IfcBuildingElementPart`s), so the
+   * entries are not aligned with `localIds`. Read the item of each entry from
+   * its `MeshData.localId`:
+   * ```ts
+   * const geometries = await model.getItemsGeometry([wall, layerA, layerB]);
+   * const byId = new Map(geometries.map((meshes) => [meshes[0].localId, meshes]));
+   * ```
    *
    * @param localIds - An array of local IDs for which the geometry data is requested.
    * @param lod - The level of detail for the geometry (optional).
@@ -1146,6 +1164,8 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * this directly.
    */
   _invoke(method: string, args?: any[]) {
+    // A call made while the model is being set up waits in the connection
+    // (#343).
     return this.threads.invoke(this.modelId, method, args);
   }
 
@@ -1213,7 +1233,12 @@ export class FragmentsModel implements IFragmentsModel<true> {
     config?: VirtualModelConfig,
   ) {
     if (this._isSetup) return;
-    await this._setupManager.setup(this, this._bbox, data, raw, config);
+    const setup = this._setupManager.setup(this, this._bbox, data, raw, config);
+    // What is asked of this model meanwhile (e.g. from a
+    // `models.list.onItemSet` handler, by any path to the worker) waits for
+    // the worker to have it, instead of failing with "Model not found" (#343).
+    this.threads._trackSetup(this.modelId, setup);
+    await setup;
     this._isLoaded = true;
     this._isProcessing = true;
     this._isSetup = true;

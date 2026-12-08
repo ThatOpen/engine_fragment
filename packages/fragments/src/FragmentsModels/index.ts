@@ -349,8 +349,15 @@ export class FragmentsModels {
     const raw = options.raw ?? isRawBuffer(bytes);
 
     try {
+      // Setup starts first so that worker calls made from `list.onItemSet`
+      // handlers wait for it (#343). The event still fires right away,
+      // before the model is set up on the worker.
+      const setup = model._setup(buffer, raw, virtualModelConfig);
+      // Awaited below; this only keeps a throwing handler from leaving the
+      // rejection unhandled.
+      setup.catch(() => {});
       this.models.list.set(model.modelId, model);
-      await model._setup(buffer, raw, virtualModelConfig);
+      await setup;
       if (this.settings.autoCoordinate) {
         const coordinates = await model.getCoordinates();
         if (this.baseCoordinates === null) {

@@ -63,6 +63,9 @@ export class VirtualTilesController {
   meshes: Meshes;
   tilesUpdated = false;
 
+  /** `generate` is still building the tiles (it yields between steps): updates wait for it, see `update`. */
+  private _generating = false;
+
   private static _graphicMemoryConsumed = 0;
 
   private readonly _sampleAmount: number;
@@ -72,6 +75,14 @@ export class VirtualTilesController {
   private readonly _virtualMeshes: VirtualMeshes = new Map();
   private readonly _meshConnection: MeshConnection;
   private readonly _samples: ItemConfigController;
+  /**
+   * Highlight ids are reclaimed when nothing is highlighted (`forgetHighlights`) and the same numbers handed out again for
+   * other definitions, so comparing ids alone said «unchanged» and the meshes kept the old colour (#344). Each reclaim starts
+   * a new highlight generation; a sample remembers the generation it was last written in, and a cached highlight id from an
+   * older generation compares as changed. Checked per sample when the tile pass reaches it, so a reclaim costs nothing.
+   */
+  private readonly _sampleHighlightGeneration: Uint8Array;
+  private _highlightGeneration = 0;
   private readonly _tileIdGenerator = new CRC();
   private readonly _tiles = new Map<number, TileData>();
   private readonly _tilesChanged = new Set<number>();
@@ -170,6 +181,7 @@ export class VirtualTilesController {
     this.meshes = data.model.meshes() as Meshes;
     this._sampleAmount = this.meshes.samplesLength();
     this._samples = new ItemConfigController(this._sampleAmount);
+    this._sampleHighlightGeneration = new Uint8Array(this._sampleAmount);
     this._samplesDimensions = new Int32Array(this._sampleAmount);
     this._sampleLodClass = new Uint8Array(this._sampleAmount);
     this._sampleLodState = new Uint8Array(this._sampleAmount);
@@ -179,6 +191,20 @@ export class VirtualTilesController {
     this._tileBySample = new Array(this._sampleAmount);
     this._lodBySample = new Array(this._sampleAmount);
     this.init();
+  }
+
+  /**
+   * The highlight ids were reclaimed (`VirtualMaterialController.reclaimHighlights`): every sample that held one is compared as
+   * changed on the next pass, whatever number it gets now (#344).
+   */
+  forgetHighlights() {
+    this._highlightGeneration++;
+    if (this._highlightGeneration > 255) {
+      // Generation 0 is never current again after the first reclaim: every sample is marked as from an older one, so a
+      // sample not written for 255 reclaims can't be taken as current when the counter wraps.
+      this._highlightGeneration = 1;
+      this._sampleHighlightGeneration.fill(0);
+    }
   }
 
   restart() {
@@ -219,6 +245,18 @@ export class VirtualTilesController {
     onProgress?: (progress: number) => void,
     throwIfAborted?: () => void,
   ) {
+    this._generating = true;
+    try {
+      await this.generateTiles(onProgress, throwIfAborted);
+    } finally {
+      this._generating = false;
+    }
+  }
+
+  private async generateTiles(
+    onProgress?: (progress: number) => void,
+    throwIfAborted?: () => void,
+  ) {
     for (const [, mesh] of this._virtualMeshes) {
       mesh.setupTemplates();
     }
@@ -231,17 +269,76 @@ export class VirtualTilesController {
     // runs instead of dozens of interleaved ones — and every visible run
     // is a separate `geometry.groups` entry, i.e. a separate draw call on
     // the main thread. Tile membership itself is unchanged.
-    for (let i = 0; i < this._sampleAmount; i++) {
-      this.generateSampleInTiles(this._samplesDimensions[i]);
-      if (i % step === 0) {
-        onProgress?.(i / this._sampleAmount);
-        // Yield the worker thread so progress messages get dispatched
-        // and pending ABORT_MODEL messages can be processed.
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        throwIfAborted?.();
+    const yielder = VirtualTilesController.createYielder();
+    try {
+      for (let i = 0; i < this._sampleAmount; i++) {
+        this.generateSampleInTiles(this._samplesDimensions[i]);
+        if (i % step === 0) {
+          onProgress?.(i / this._sampleAmount);
+          // Yield the worker thread so progress messages get dispatched
+          // and pending ABORT_MODEL messages can be processed. The yield
+          // is not a timer: browsers clamp nested timers to 4 ms, so
+          // yielding with setTimeout at every step made each load wait
+          // 60-80 ms even for a model of a few items, such as an editor
+          // delta model. Yielding less often instead (after a time budget)
+          // saves the same wait, but then a load shorter than the budget
+          // cannot be aborted once it has started.
+          await yielder.wait();
+          throwIfAborted?.();
+        }
       }
+    } finally {
+      yielder.close();
     }
     this.setupTileVisibilityAndHighlight();
+  }
+
+  /**
+   * A way to give the event loop a turn without the minimum delay of a
+   * timer. In a browser or a worker it is a message posted to a channel of
+   * our own: a task like any other, so messages that were already waiting
+   * (an abort) are delivered first. Node handles a port's messages in a row
+   * without letting anything else in, so setImmediate is used there.
+   * Falls back to a timer where there is neither.
+   */
+  private static createYielder() {
+    if (typeof setImmediate === "function") {
+      return {
+        wait: () =>
+          new Promise<void>((resolve) => {
+            setImmediate(resolve);
+          }),
+        close: () => {},
+      };
+    }
+    if (typeof MessageChannel === "undefined") {
+      return {
+        wait: () =>
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+          }),
+        close: () => {},
+      };
+    }
+    const { port1, port2 } = new MessageChannel();
+    let resume: (() => void) | null = null;
+    port1.onmessage = () => {
+      const resolve = resume;
+      resume = null;
+      resolve?.();
+    };
+    return {
+      wait: () =>
+        new Promise<void>((resolve) => {
+          resume = resolve;
+          port2.postMessage(null);
+        }),
+      close: () => {
+        port1.onmessage = null;
+        port1.close();
+        port2.close();
+      },
+    };
   }
 
   setupView(view: any) {
@@ -381,6 +478,13 @@ export class VirtualTilesController {
   }
 
   async update(time: number) {
+    // Not while `generate` is still building the tiles (#352): it yields between steps, and their visibilities
+    // and highlights only exist once it ends, so an update in one of those yields threw «Malformed tile!» as an
+    // unhandled rejection. The update is only answered; the next one after the load does the work.
+    if (this._generating) {
+      this.notifyUpdateFinished();
+      return;
+    }
     this.updateTiles(time);
     for (const tileId of this._tilesChanged) {
       const tile = this._tiles.get(tileId) as TileData;
@@ -889,7 +993,12 @@ export class VirtualTilesController {
 
   private hasHighlightChanged(id: number, highlight: number) {
     const currentHighlight = this._samples.getHighlight(id);
-    return highlight !== currentHighlight;
+    if (highlight !== currentHighlight) return true;
+    // Same number: changed only if it was cached before the ids were reclaimed.
+    return (
+      currentHighlight !== 0 &&
+      this._sampleHighlightGeneration[id] !== this._highlightGeneration
+    );
   }
 
   private hasVisibleChanged(id: number, visible: boolean) {
@@ -962,6 +1071,7 @@ export class VirtualTilesController {
   private setSample(id: number, vis: boolean, high: number, lod: CurrentLod) {
     this._samples.setVisible(id, vis);
     this._samples.setHighlight(id, high);
+    this._sampleHighlightGeneration[id] = this._highlightGeneration;
     const tileIds = this.getTileIds(id, lod);
     if (tileIds === undefined) return;
     MiscHelper.forEach(tileIds, (tileId) => {

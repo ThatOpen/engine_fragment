@@ -106,7 +106,39 @@ export class FragmentsConnection extends Connection {
     this._data.setModelGroup(modelId, group);
   }
 
+  /** modelId → the setup of a model its worker does not have yet. */
+  private readonly _settingUp = new Map<string, Promise<unknown>>();
+
+  /**
+   * The setup of a model still being given to its worker, if it is. What is
+   * asked of that model through {@link invoke} waits for it (#343).
+   */
+  settingUp(modelId: string): Promise<unknown> | undefined {
+    return this._settingUp.get(modelId);
+  }
+
+  /**
+   * Internal: records the setup of a model until it ends (well or not).
+   * Called by `FragmentsModel._setup`. Don't use this directly.
+   */
+  _trackSetup(modelId: string, setup: Promise<unknown>) {
+    this._settingUp.set(modelId, setup);
+    const done = () => {
+      if (this._settingUp.get(modelId) === setup) {
+        this._settingUp.delete(modelId);
+      }
+    };
+    setup.then(done, done);
+  }
+
   async invoke(model: string, method: string, args: any[] = []) {
+    // Nothing is asked of a model before its worker has it: `list.onItemSet`
+    // fires while the model is still being set up, and calls made from it
+    // failed with "Model not found" (#343). The setup itself goes by `fetch`
+    // (CREATE_MODEL), and so does a disposal (DELETE_MODEL): neither waits
+    // here. A setup that fails ends the wait too.
+    const setUp = this._settingUp.get(model);
+    if (setUp) await setUp.catch(() => null);
     const helper = MultithreadingHelper;
     const requestData = helper.getExecuteRequest(model, method, args);
     const response = await this.fetch(requestData);

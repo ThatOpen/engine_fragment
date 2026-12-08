@@ -1,6 +1,36 @@
 import * as THREE from "three";
 
 export class FaceUtils {
+  /**
+   * The unit normal of a planar polygon by Newell's method, using all its
+   * points, so collinear runs (e.g. its first three points) do not matter.
+   * @param points - x, y, z of each point, one after the other.
+   * @param count - How many points of `points` form the polygon.
+   * @param result - Where to write the normal.
+   */
+  static getPolygonNormal(
+    points: ArrayLike<number>,
+    count: number,
+    result: THREE.Vector3,
+  ) {
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      const x1 = points[i * 3];
+      const y1 = points[i * 3 + 1];
+      const z1 = points[i * 3 + 2];
+      const x2 = points[j * 3];
+      const y2 = points[j * 3 + 1];
+      const z2 = points[j * 3 + 2];
+      nx += (y1 - y2) * (z1 + z2);
+      ny += (z1 - z2) * (x1 + x2);
+      nz += (x1 - x2) * (y1 + y2);
+    }
+    return result.set(nx, ny, nz).normalize();
+  }
+
   static getEarcutDimensions(normal: THREE.Vector3) {
     // Project points in 2D for earcut algorithm, which only works in 2D
 

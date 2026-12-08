@@ -3,14 +3,19 @@
 /* eslint-disable no-cond-assign */
 
 import { Event } from "../event";
+// Only modules without a web-ifc import: importing the splitter must not
+// bundle web-ifc (#378).
 import {
   extractArgsString,
   extractLineMeta,
   extractRefs,
   parseHashRef,
   splitIfcArgs,
-} from "../ifc-parsing-utils";
-import { streamAsyncIterator } from "../ifc-stream";
+} from "../ifc-line-utils";
+import { streamAsyncIterator } from "../ifc-decoder-stream";
+
+// So `@thatopen/fragments/ifc-splitter` alone is enough to read a file.
+export { IfcDecoderStream } from "../ifc-decoder-stream";
 
 // ---------------------------------------------------------------------------
 // Exported interfaces
@@ -41,6 +46,16 @@ export interface IfcSplitterConfig {
    * @returns the index of the argument to parse as a ref list
    */
   listArgIndex?: (ifcType: string) => number | undefined;
+  /**
+   * How `split` balances its parts. `"elements"` (the default) gives every
+   * part about the same number of elements. `"size"` weighs each group of
+   * coupled elements by the number of lines it needs (its geometry and other
+   * dependencies, not counting the shared ones), so parts come out closer in
+   * file size when elements are very unequal. `"size"` walks the dependencies
+   * of every element once more, so it takes a bit longer.
+   * @default "elements"
+   */
+  balanceBy?: "elements" | "size";
 }
 
 interface IfcSplitterResolvedConfig {
@@ -56,6 +71,10 @@ interface IfcSplitterResolvedConfig {
    * @see {@link IfcSplitterConfig.listArgIndex}
    */
   listArgIndex: (ifcType: string) => number | undefined;
+  /**
+   * @see {@link IfcSplitterConfig.balanceBy}
+   */
+  balanceBy: "elements" | "size";
 }
 
 /**
@@ -178,8 +197,27 @@ interface RelEntry {
   type: string;
   args: string[];
   listIdx: number;
+  /** Refs of the list argument, or empty when that argument is a single ref. */
   listRefs: number[];
   idPrefix: string;
+  /** Whether the argument at `listIdx` is a list (and not a single ref). */
+  isList: boolean;
+  /** The elements of the list argument. */
+  elementListRefs: number[];
+  /**
+   * Elements referenced outside the list argument (or by a single ref at
+   * `listIdx`). A group gets the relationship only if it holds all of them,
+   * so no part points at an element of another part (#374).
+   */
+  requiredRefs: number[];
+  /** Non-element refs of what is written, followed for dependencies. */
+  depRefs: number[];
+  /**
+   * Indices of arguments that are a single ref to another relationship (e.g.
+   * a space boundary's CorrespondingBoundary). Those lines are not copied as
+   * dependencies; the ref is written as `$` in a part that lacks its target.
+   */
+  relRefArgs: { index: number; ref: number }[];
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +282,97 @@ export const ELEMENT_TYPES = Object.freeze([
   "IFCGEOGRAPHICELEMENT",
   "IFCPROXY",
   "IFCMECHANICALFASTENER",
+  // Every other element class the IfcImporter converts (#372). Missing ones
+  // ended up in no part, e.g. IfcReinforcingBar and the IFC4 MEP classes.
+  "IFCBEARING",
+  "IFCCONTROLLER",
+  "IFCBOILER",
+  "IFCLAMP",
+  "IFCPUMP",
+  "IFCAIRTERMINALBOX",
+  "IFCFLOWINSTRUMENT",
+  "IFCELECTRICGENERATOR",
+  "IFCAUDIOVISUALAPPLIANCE",
+  "IFCPIPEFITTING",
+  "IFCDUCTFITTING",
+  "IFCELECTRICMOTOR",
+  "IFCSYSTEMFURNITUREELEMENT",
+  "IFCEVAPORATOR",
+  "IFCLIGHTFIXTURE",
+  "IFCUNITARYCONTROLELEMENT",
+  "IFCCABLECARRIERFITTING",
+  "IFCCOIL",
+  "IFCFASTENER",
+  "IFCPROTECTIVEDEVICE",
+  "IFCTANK",
+  "IFCFILTER",
+  "IFCELECTRICDISTRIBUTIONBOARD",
+  "IFCELECTRICDISTRIBUTIONPOINT",
+  "IFCELECTRICALELEMENT",
+  "IFCEQUIPMENTELEMENT",
+  "IFCREINFORCINGBAR",
+  "IFCELECTRICTIMECONTROL",
+  "IFCCABLEFITTING",
+  "IFCDISTRIBUTIONCHAMBERELEMENT",
+  "IFCSWITCHINGDEVICE",
+  "IFCDISCRETEACCESSORY",
+  "IFCDUCTSILENCER",
+  "IFCSTACKTERMINAL",
+  "IFCFIRESUPPRESSIONTERMINAL",
+  "IFCMEDICALDEVICE",
+  "IFCFURNITURE",
+  "IFCAIRTERMINAL",
+  "IFCCIVILELEMENT",
+  "IFCELECTRICAPPLIANCE",
+  "IFCSPACEHEATER",
+  "IFCAIRTOAIRHEATRECOVERY",
+  "IFCHUMIDIFIER",
+  "IFCJUNCTIONBOX",
+  "IFCFLOWMETER",
+  "IFCCONDENSER",
+  "IFCPROTECTIVEDEVICETRIPPINGUNIT",
+  "IFCREINFORCINGMESH",
+  "IFCTENDONANCHOR",
+  "IFCVIBRATIONISOLATOR",
+  "IFCMOTORCONNECTION",
+  "IFCENGINE",
+  "IFCBURNER",
+  "IFCTUBEBUNDLE",
+  "IFCOPENINGSTANDARDCASE",
+  "IFCALARM",
+  "IFCCOMMUNICATIONSAPPLIANCE",
+  "IFCELECTRICFLOWSTORAGEDEVICE",
+  "IFCHEATEXCHANGER",
+  "IFCFAN",
+  "IFCSOLARDEVICE",
+  "IFCDUCTSEGMENT",
+  "IFCCOMPRESSOR",
+  "IFCPIPESEGMENT",
+  "IFCCOOLINGTOWER",
+  "IFCOUTLET",
+  "IFCEVAPORATIVECOOLER",
+  "IFCCABLECARRIERSEGMENT",
+  "IFCTENDON",
+  "IFCTRANSFORMER",
+  "IFCCHILLER",
+  "IFCDAMPER",
+  "IFCSENSOR",
+  "IFCELEMENTASSEMBLY",
+  "IFCCOOLEDBEAM",
+  "IFCINTERCEPTOR",
+  "IFCVALVE",
+  "IFCCABLESEGMENT",
+  "IFCWASTETERMINAL",
+  "IFCACTUATOR",
+  "IFCUNITARYEQUIPMENT",
+  "IFCBUILTELEMENT",
+  "IFCCOURSE",
+  "IFCEARTHWORKSCUT",
+  "IFCEARTHWORKSFILL",
+  "IFCTRACKELEMENT",
+  "IFCRAIL",
+  "IFCSIGN",
+  "IFCPAVEMENT",
 ] as const);
 
 /**
@@ -270,10 +399,19 @@ export const SPATIAL_TYPES = Object.freeze([
 export const listIdxByType = (type: string): number => {
   switch (type) {
     case "IFCRELAGGREGATES":
+    // Argument 4 of these is a single ref, the list is at 5 (#374, #375).
+    case "IFCRELNESTS":
+    case "IFCRELCOVERSBLDGELEMENTS":
+    case "IFCRELCOVERSSPACES":
+    case "IFCRELDECLARES":
+    case "IFCRELSERVICESBUILDINGS":
+    case "IFCRELPOSITIONS":
+    case "IFCRELADHERESTOELEMENT":
       return 5;
     case "IFCRELCONNECTSWITHREALIZINGELEMENTS":
       return 7;
     case "IFCPRESENTATIONLAYERASSIGNMENT":
+    case "IFCPRESENTATIONLAYERWITHSTYLE":
       return 2;
     default:
       return 4;
@@ -290,6 +428,7 @@ const shouldRewriteType = (type: string): boolean => {
   if (type === "IFCRELFILLSELEMENT") return false;
   if (type.startsWith("IFCREL")) return true;
   if (type === "IFCPRESENTATIONLAYERASSIGNMENT") return true;
+  if (type === "IFCPRESENTATIONLAYERWITHSTYLE") return true;
   return false;
 };
 
@@ -449,7 +588,11 @@ class LineIndex {
     if (
       t.startsWith("IFCREL") ||
       t === "IFCSTYLEDITEM" ||
-      t === "IFCMATERIALDEFINITIONREPRESENTATION"
+      t === "IFCMATERIALDEFINITIONREPRESENTATION" ||
+      // Rewritten per part like the relationships, so their text is kept
+      // too. Without it they were never written (#375).
+      t === "IFCPRESENTATIONLAYERASSIGNMENT" ||
+      t === "IFCPRESENTATIONLAYERWITHSTYLE"
     ) {
       this.specialRaws.set(id, raw);
     }
@@ -643,7 +786,13 @@ function buildAggregateMap(
 
   for (const id of index.ids) {
     const type = index.getType(id);
-    if (type !== "IFCRELAGGREGATES") continue;
+    // A nested element (e.g. a port of a flow segment, or an IFC2X3 port
+    // connected to its element) stays with its host like an aggregated one
+    // (#374).
+    const portToElement = type === "IFCRELCONNECTSPORTTOELEMENT";
+    if (type !== "IFCRELAGGREGATES" && type !== "IFCRELNESTS" && !portToElement) {
+      continue;
+    }
 
     const raw = index.getRaw(id);
     const argsStr = extractArgsString(raw);
@@ -651,10 +800,10 @@ function buildAggregateMap(
     const args = splitIfcArgs(argsStr);
     if (args.length < 6) continue;
 
-    const parentId = parseHashRef(args[4]);
+    const parentId = parseHashRef(args[portToElement ? 5 : 4]);
     if (!parentId || !allElementIds.has(parentId)) continue;
 
-    const childRefs = extractRefs(args[5]);
+    const childRefs = extractRefs(args[portToElement ? 4 : 5]);
     const elementChildren = childRefs.filter((r) => allElementIds.has(r));
     if (elementChildren.length === 0) continue;
 
@@ -858,6 +1007,325 @@ function resolveStyles(
 }
 
 // ---------------------------------------------------------------------------
+// Relationship rewriting per group
+// ---------------------------------------------------------------------------
+
+/**
+ * Parses a relationship (or layer assignment) line for per-group rewriting.
+ * Returns null when the line cannot be rewritten or references no element:
+ * those are placed by {@link includeUnassigned} instead.
+ */
+function parseRelEntry(
+  id: number,
+  type: string,
+  raw: string | undefined,
+  listIdx: number,
+  index: LineIndex,
+  allElementIds: Set<number>,
+): RelEntry | null {
+  const argsStr = extractArgsString(raw);
+  if (!argsStr) return null;
+  const args = splitIfcArgs(argsStr);
+  if (listIdx < 0 || args.length <= listIdx) return null;
+  const idMatch = raw!.match(/^(#\d+\s*=\s*)/);
+  if (!idMatch) return null;
+
+  const isList = args[listIdx].trim().startsWith("(");
+  const listRefs = isList ? extractRefs(args[listIdx]) : [];
+  const elementListRefs = listRefs.filter((r) => allElementIds.has(r));
+  const requiredRefs: number[] = [];
+  const depRefs: number[] = [];
+  const relRefArgs: { index: number; ref: number }[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    // A list with elements is written with the group's elements only, so
+    // its other members are not dependencies. A list without elements is
+    // written as it is, so its members are.
+    if (i === listIdx && isList && elementListRefs.length > 0) continue;
+    const single = parseHashRef(args[i]);
+    for (const r of extractRefs(args[i], id)) {
+      if (allElementIds.has(r)) {
+        requiredRefs.push(r);
+      } else if (single === r && index.getType(r)?.startsWith("IFCREL")) {
+        relRefArgs.push({ index: i, ref: r });
+      } else {
+        depRefs.push(r);
+      }
+    }
+  }
+
+  if (elementListRefs.length === 0 && requiredRefs.length === 0) return null;
+
+  return {
+    id,
+    type,
+    args,
+    listIdx,
+    listRefs,
+    idPrefix: idMatch[1],
+    isList,
+    elementListRefs,
+    requiredRefs,
+    depRefs,
+    relRefArgs,
+  };
+}
+
+/**
+ * The arguments of `rel` as written into a group with these elements, or null
+ * if the group must not get it: it lacks one of the elements the relationship
+ * needs, or none of the list's elements is in it.
+ */
+function relArgsForGroup(
+  rel: RelEntry,
+  groupElementIds: Set<number>,
+): string[] | null {
+  for (const r of rel.requiredRefs) {
+    if (!groupElementIds.has(r)) return null;
+  }
+  if (rel.elementListRefs.length === 0) return rel.args;
+  const filtered = rel.elementListRefs.filter((r) => groupElementIds.has(r));
+  if (filtered.length === 0) return null;
+  const newArgs = [...rel.args];
+  newArgs[rel.listIdx] = `(${filtered.map((r) => `#${r}`).join(",")})`;
+  return newArgs;
+}
+
+const relLine = (rel: RelEntry, args: string[]) =>
+  `${rel.idPrefix}${rel.type}(${args.join(",")});`;
+
+// ---------------------------------------------------------------------------
+// STEP comments
+// ---------------------------------------------------------------------------
+
+/**
+ * Removes `/* ... *\/` comments from the physical lines of a DATA section,
+ * keeping track of comments that span lines. Text inside string literals is
+ * left alone. Lines without a comment are returned as they are (#376).
+ */
+class StepCommentStripper {
+  private inComment = false;
+
+  strip(line: string): string {
+    if (!this.inComment && line.indexOf("/*") === -1) return line;
+    let out = "";
+    let inString = false;
+    let i = 0;
+    while (i < line.length) {
+      if (this.inComment) {
+        const end = line.indexOf("*/", i);
+        if (end === -1) return out;
+        this.inComment = false;
+        i = end + 2;
+        continue;
+      }
+      const c = line.charCodeAt(i);
+      if (c === 39) {
+        // A quote. A doubled quote inside a string toggles twice.
+        inString = !inString;
+      } else if (!inString && c === 47 && line.charCodeAt(i + 1) === 42) {
+        // The start of a comment.
+        this.inComment = true;
+        i += 2;
+        continue;
+      }
+      out += line[i];
+      i++;
+    }
+    return out;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Size of a cluster (opt-in balanceBy: "size")
+// ---------------------------------------------------------------------------
+
+/**
+ * Number of lines a cluster needs: its elements and everything they reference,
+ * stopping at other elements and leaving out the shared lines (#379).
+ */
+function clusterWeight(
+  cluster: Set<number>,
+  index: LineIndex,
+  sharedIds: Set<number>,
+  allElementIds: Set<number>,
+): number {
+  const visited = new Set<number>();
+  const stack = [...cluster];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (visited.has(id) || sharedIds.has(id)) continue;
+    const refs = index.getRefs(id);
+    if (!refs) continue;
+    visited.add(id);
+    for (let i = 0; i < refs.length; i++) {
+      const r = refs[i];
+      if (visited.has(r)) continue;
+      if (allElementIds.has(r) && !cluster.has(r)) continue;
+      stack.push(r);
+    }
+  }
+  return visited.size;
+}
+
+// ---------------------------------------------------------------------------
+// Lines that no part received (#375)
+// ---------------------------------------------------------------------------
+
+/**
+ * Writes every line that no group received into the groups it fits, with its
+ * dependencies: project level data (georeferencing, declarations, property
+ * sets of spatial elements, groups of groups, currency relationships...) goes
+ * to every group, like the spatial structure. A line that points at lines of
+ * some groups only (e.g. material properties, or a layer assignment of
+ * representations) goes to the groups that hold them, with its list filtered
+ * to what each group holds. Relationships between elements of different
+ * groups cannot be written anywhere without a dangling reference; they are
+ * reported through `warn`.
+ */
+function includeUnassigned(
+  index: LineIndex,
+  groupsData: GroupData[],
+  allElementIds: Set<number>,
+  crossGroupRelIds: Set<number>,
+  listArgIndex: (ifcType: string) => number | undefined,
+  warn: (message: string, id: number, type?: string) => void,
+): void {
+  if (groupsData.length === 0) return;
+
+  const covered = new Uint8Array(index.slots.size);
+  for (const groupData of groupsData) {
+    for (const id of groupData.fileIds) {
+      const slot = index.slots.get(id);
+      if (slot >= 0) covered[slot] = 1;
+    }
+  }
+
+  const groupCount = (id: number) => {
+    let count = 0;
+    for (const groupData of groupsData) {
+      if (groupData.fileIds.has(id)) count++;
+    }
+    return count;
+  };
+
+  for (const id of index.ids) {
+    if (covered[index.slots.get(id)]) continue;
+    // Pulled in as a dependency of an earlier unassigned line.
+    if (groupCount(id) > 0) continue;
+    if (allElementIds.has(id)) continue;
+    const type = index.getType(id);
+
+    if (crossGroupRelIds.has(id)) {
+      warn(
+        `#${id} (${type}) relates elements that are in different parts, so it is in none of them`,
+        id,
+        type,
+      );
+      continue;
+    }
+
+    // A config that returns no list index for a relationship type drops it.
+    const rewritable = type !== undefined && shouldRewriteType(type);
+    const listIdx = rewritable ? (listArgIndex(type!) ?? -1) : -1;
+    if (rewritable && listIdx < 0) continue;
+
+    const refs = Array.from(index.getRefs(id) ?? []);
+    // A ref is local when only some groups hold it.
+    const local = refs.map((r) => {
+      const count = groupCount(r);
+      return count > 0 && count < groupsData.length;
+    });
+
+    let args: string[] | null = null;
+    let listRefs = new Set<number>();
+    let idPrefix = "";
+    if (rewritable) {
+      const raw = index.getRaw(id);
+      const argsStr = extractArgsString(raw);
+      const prefix = raw?.match(/^(#\d+\s*=\s*)/);
+      if (argsStr && prefix) {
+        const parsed = splitIfcArgs(argsStr);
+        if (parsed.length > listIdx && parsed[listIdx].trim().startsWith("(")) {
+          args = parsed;
+          listRefs = new Set(extractRefs(parsed[listIdx]));
+          idPrefix = prefix[1];
+        }
+      }
+    }
+    const localRefs = new Set(refs.filter((_, i) => local[i]));
+    const hasLocalListMembers = refs.some((r, i) => local[i] && listRefs.has(r));
+
+    let placed = false;
+    for (const groupData of groupsData) {
+      let fits = true;
+      for (let i = 0; i < refs.length && fits; i++) {
+        if (!local[i] || groupData.fileIds.has(refs[i])) continue;
+        // A list member of another group is left out of this group's copy.
+        if (!(hasLocalListMembers && listRefs.has(refs[i]))) fits = false;
+      }
+      if (!fits) continue;
+
+      if (args && hasLocalListMembers) {
+        const kept = extractRefs(args[listIdx]).filter(
+          (r) => !localRefs.has(r) || groupData.fileIds.has(r),
+        );
+        if (!kept.some((r) => localRefs.has(r))) continue;
+        const newArgs = [...args];
+        newArgs[listIdx] = `(${kept.map((r) => `#${r}`).join(",")})`;
+        groupData.rewrittenLines.set(
+          id,
+          `${idPrefix}${type}(${newArgs.join(",")});`,
+        );
+        groupData.fileIds.add(id);
+        for (let i = 0; i < newArgs.length; i++) {
+          if (i === listIdx) continue;
+          for (const r of extractRefs(newArgs[i], id)) {
+            collectDeps(r, index, groupData.fileIds, allElementIds);
+          }
+        }
+      } else {
+        collectDeps(id, index, groupData.fileIds, allElementIds);
+      }
+      placed = true;
+    }
+
+    if (!placed) {
+      warn(
+        `#${id} (${type}) references lines that are in different parts, so it is in none of them`,
+        id,
+        type,
+      );
+    }
+  }
+
+  for (const groupData of groupsData) groupData.totalIds = groupData.fileIds.size;
+}
+
+/**
+ * Writes `$` for a ref to another relationship that a group does not hold
+ * (e.g. the CorrespondingBoundary of a space boundary whose partner went to
+ * another part), so no part points at a missing line (#374).
+ */
+function dropMissingRelRefs(
+  rels: RelEntry[],
+  fileIds: Set<number>,
+  groupElementIds: Set<number>,
+  rewrittenLines: Map<number, string>,
+): void {
+  for (const rel of rels) {
+    if (rel.relRefArgs.length === 0 || !fileIds.has(rel.id)) continue;
+    const missing = rel.relRefArgs.filter(({ ref }) => !fileIds.has(ref));
+    if (missing.length === 0) continue;
+    const args = relArgsForGroup(rel, groupElementIds);
+    if (!args) continue;
+    const newArgs = [...args];
+    for (const { index } of missing) newArgs[index] = "$";
+    rewrittenLines.set(rel.id, relLine(rel, newArgs));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Main split logic
 // ---------------------------------------------------------------------------
 
@@ -1010,6 +1478,7 @@ export class IfcSplitter {
       elementTypes: new Set(config.elementTypes ?? ELEMENT_TYPES),
       spatialTypes: new Set(config.spatialTypes ?? SPATIAL_TYPES),
       listArgIndex: config.listArgIndex ?? listIdxByType,
+      balanceBy: config.balanceBy ?? "elements",
     };
     this.eventTarget = new EventTarget();
   }
@@ -1030,6 +1499,13 @@ export class IfcSplitter {
    * Fires from `extract` when an id is missing or has a wrong type
    */
   readonly onExtractWarning = new Event<IfcSplitterWarningEvent>();
+
+  /**
+   * Fires from `split` for each line that could not be written into any part
+   * without pointing at a line of another part, e.g. a relationship between
+   * two elements that ended up in different parts.
+   */
+  readonly onSplitWarning = new Event<IfcSplitterWarningEvent>();
 
   /**
    * Split an IFC file into N roughly equal groups of building elements.
@@ -1113,9 +1589,17 @@ export class IfcSplitter {
       { length: numGroups },
       () => new Set(),
     );
+    // Opt-in (#379): weigh clusters by the lines they need instead of by
+    // their number of elements.
+    const weights =
+      this.config.balanceBy === "size"
+        ? clusters.map((cluster) =>
+            clusterWeight(cluster, index, sharedIds, allElementIds),
+          )
+        : clusters.map((cluster) => cluster.size);
     const clusterOrder = clusters
       .map((_, i) => i)
-      .sort((a, b) => clusters[b].size - clusters[a].size);
+      .sort((a, b) => weights[b] - weights[a]);
     const groupSizes = new Array<number>(numGroups).fill(0);
 
     for (const ci of clusterOrder) {
@@ -1124,36 +1608,13 @@ export class IfcSplitter {
         if (groupSizes[g] < groupSizes[minIdx]) minIdx = g;
       }
       for (const id of clusters[ci]) groups[minIdx].add(id);
-      groupSizes[minIdx] += clusters[ci].size;
+      groupSizes[minIdx] += weights[ci];
     }
     this.emitProgressEvent("distribute", distributeStart);
 
     // 7. Pre-parse all relationship lines that need per-group rewriting.
     const relationsStart = performance.now();
-    const relEntries: RelEntry[] = [];
-    for (const id of index.ids) {
-      const type = index.getType(id);
-      if (type && shouldRewriteType(type)) {
-        const raw = index.getRaw(id);
-        const argsStr = extractArgsString(raw);
-        if (!argsStr) continue;
-        const args = splitIfcArgs(argsStr);
-        const listIdx = this.config.listArgIndex(type) ?? -1;
-        if (listIdx < 0 || args.length <= listIdx) continue;
-        const listRefs = extractRefs(args[listIdx]);
-        if (listRefs.length === 0) continue;
-        const idMatch = raw!.match(/^(#\d+\s*=\s*)/);
-        if (!idMatch) continue;
-        relEntries.push({
-          id,
-          type,
-          args,
-          listIdx,
-          listRefs,
-          idPrefix: idMatch[1],
-        });
-      }
-    }
+    const relEntries = this.parseRelEntries(index, allElementIds);
     this.emitProgressEvent("relations", relationsStart);
 
     // 8. Resolve deps for all groups
@@ -1192,21 +1653,14 @@ export class IfcSplitter {
 
       const rewrittenLines = new Map<number, string>();
       for (const rel of relEntries) {
-        const filtered = rel.listRefs.filter((r) => groupElementIds.has(r));
-        if (filtered.length === 0) continue;
-        const newList = `(${filtered.map((r) => `#${r}`).join(",")})`;
-        const newArgs = [...rel.args];
-        newArgs[rel.listIdx] = newList;
-        const rewritten = `${rel.idPrefix}${rel.type}(${newArgs.join(",")});`;
-        rewrittenLines.set(rel.id, rewritten);
+        const args = relArgsForGroup(rel, groupElementIds);
+        if (!args) continue;
+        if (args !== rel.args) rewrittenLines.set(rel.id, relLine(rel, args));
         fileIds.add(rel.id);
-        const refs = index.getRefs(rel.id);
-        if (refs) {
-          for (const rid of refs) {
-            if (!allElementIds.has(rid)) {
-              collectDeps(rid, index, fileIds, allElementIds);
-            }
-          }
+        // Only what this group's copy references: list members of other
+        // groups are not pulled in (#372, #374).
+        for (const rid of rel.depRefs) {
+          collectDeps(rid, index, fileIds, allElementIds);
         }
       }
 
@@ -1219,6 +1673,32 @@ export class IfcSplitter {
         totalIds,
         filePath: outputPath(g),
       });
+    }
+
+    // Lines no group received (#375), and refs to relationships a group
+    // lacks (#374).
+    const crossGroupRelIds = new Set<number>();
+    for (const rel of relEntries) {
+      if (!groupsData.some(({ fileIds }) => fileIds.has(rel.id))) {
+        crossGroupRelIds.add(rel.id);
+      }
+    }
+    includeUnassigned(
+      index,
+      groupsData,
+      allElementIds,
+      crossGroupRelIds,
+      this.config.listArgIndex,
+      (message, id, type) =>
+        this.onSplitWarning.trigger({ message, context: { id, type } }),
+    );
+    for (const groupData of groupsData) {
+      dropMissingRelRefs(
+        relEntries,
+        groupData.fileIds,
+        groups[groupData.groupId],
+        groupData.rewrittenLines,
+      );
     }
 
     this.emitProgressEvent("resolve", resolveStart);
@@ -1338,35 +1818,14 @@ export class IfcSplitter {
     const relationsStart = performance.now();
     const fileIds = new Set<number>(sharedIds);
     const rewrittenLines = new Map<number, string>();
-    for (const id of index.ids) {
-      const type = index.getType(id);
-      if (type && shouldRewriteType(type)) {
-        const raw = index.getRaw(id);
-        const argsStr = extractArgsString(raw);
-        if (!argsStr) continue;
-        const args = splitIfcArgs(argsStr);
-        const listIdx = this.config.listArgIndex(type) ?? -1;
-        if (listIdx < 0 || args.length <= listIdx) continue;
-        const listRefs = extractRefs(args[listIdx]);
-        if (listRefs.length === 0) continue;
-
-        const filtered = listRefs.filter((r) => groupElementIds.has(r));
-        if (filtered.length === 0) continue;
-
-        const idMatch = raw!.match(/^(#\d+\s*=\s*)/);
-        if (!idMatch) continue;
-        const newList = `(${filtered.map((r) => `#${r}`).join(",")})`;
-        const newArgs = [...args];
-        newArgs[listIdx] = newList;
-        rewrittenLines.set(id, `${idMatch[1]}${type}(${newArgs.join(",")});`);
-        fileIds.add(id);
-        const refs = index.getRefs(id);
-        if (refs) {
-          for (const rid of refs) {
-            if (!allElementIds.has(rid))
-              collectDeps(rid, index, fileIds, allElementIds);
-          }
-        }
+    const relEntries = this.parseRelEntries(index, allElementIds);
+    for (const rel of relEntries) {
+      const args = relArgsForGroup(rel, groupElementIds);
+      if (!args) continue;
+      if (args !== rel.args) rewrittenLines.set(rel.id, relLine(rel, args));
+      fileIds.add(rel.id);
+      for (const rid of rel.depRefs) {
+        collectDeps(rid, index, fileIds, allElementIds);
       }
     }
     this.emitProgressEvent("relations", relationsStart);
@@ -1388,6 +1847,7 @@ export class IfcSplitter {
       }
     }
     resolveStyles(fileIds, index, styleMaps, allElementIds);
+    dropMissingRelRefs(relEntries, fileIds, groupElementIds, rewrittenLines);
 
     this.emitProgressEvent("resolve", resolveStart);
 
@@ -1402,6 +1862,7 @@ export class IfcSplitter {
 
       let section: "header" | "data" | "footer" = "header";
       let accumulator = "";
+      const comments = new StepCommentStripper();
 
       await this.forEachLine(inputPath, async (line: string) => {
         if (section === "header") {
@@ -1409,7 +1870,8 @@ export class IfcSplitter {
           return;
         }
         if (section === "data") {
-          const trimmed = line.trim();
+          const trimmed = comments.strip(line).trim();
+          if (!trimmed) return;
           if (trimmed === "ENDSEC;") {
             if (accumulator) {
               await emitExtractLine(
@@ -1450,6 +1912,32 @@ export class IfcSplitter {
   }
 
   /**
+   * Pre-parses every relationship line that references elements, for
+   * per-group rewriting.
+   */
+  private parseRelEntries(
+    index: LineIndex,
+    allElementIds: Set<number>,
+  ): RelEntry[] {
+    const relEntries: RelEntry[] = [];
+    for (const id of index.ids) {
+      const type = index.getType(id);
+      if (!type || !shouldRewriteType(type)) continue;
+      const listIdx = this.config.listArgIndex(type) ?? -1;
+      const rel = parseRelEntry(
+        id,
+        type,
+        index.getRaw(id),
+        listIdx,
+        index,
+        allElementIds,
+      );
+      if (rel) relEntries.push(rel);
+    }
+    return relEntries;
+  }
+
+  /**
    * Reads an IFC file into its header lines, footer lines and an index of
    * every data line by id. This is the first stage of `split` and `extract`.
    * @param filePath - Path of the IFC file, read through the
@@ -1463,6 +1951,8 @@ export class IfcSplitter {
     let section: "header" | "data" | "footer" = "header";
     let accumulator = "";
     let lineCount = 0;
+    // STEP comments are dropped before statements are joined (#376).
+    const comments = new StepCommentStripper();
 
     await this.forEachLine(filePath, (line: string) => {
       if (section === "header") {
@@ -1471,7 +1961,8 @@ export class IfcSplitter {
         return;
       }
       if (section === "data") {
-        const trimmed = line.trim();
+        const trimmed = comments.strip(line).trim();
+        if (!trimmed) return;
         if (trimmed === "ENDSEC;") {
           if (accumulator) {
             const info = extractLineMeta(accumulator);
@@ -1536,6 +2027,7 @@ export class IfcSplitter {
     let section: "header" | "data" | "footer" = "header";
     let accumulator = "";
     let closed = false;
+    const comments = new StepCommentStripper();
 
     try {
       await this.forEachLine(inputPath, async (line: string) => {
@@ -1544,7 +2036,8 @@ export class IfcSplitter {
           return;
         }
         if (section === "data") {
-          const trimmed = line.trim();
+          const trimmed = comments.strip(line).trim();
+          if (!trimmed) return;
           if (trimmed === "ENDSEC;") {
             if (accumulator) {
               await emitSplitLine(writers, accumulator, groupsData, idGroups);
