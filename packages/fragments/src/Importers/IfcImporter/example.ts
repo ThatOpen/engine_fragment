@@ -115,8 +115,8 @@ let updateGrids = () => {};
 
 const loadModel = async () => {
   if (!fragmentBytes) return;
-  const model = await fragments.load(fragmentBytes, { modelId: "example" });
-  model.useCamera(world.camera.three);
+  // The camera given with the load, so the model is never drawn without one (it warned "rendered before useCamera()").
+  const model = await fragments.load(fragmentBytes, { modelId: "example", camera: world.camera.three });
   world.scene.three.add(model.object);
   const font = await new Promise<Font>((resolve, reject) => {
     new FontLoader().load(
