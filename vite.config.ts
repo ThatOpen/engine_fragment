@@ -60,9 +60,52 @@ const createIndex = () => ({
   },
 });
 
-export default defineConfig({
-  define: {
-    __FRAGMENTS_VERSION__: JSON.stringify(fragmentsPackageJson.version),
+// WebGPU mode for the examples: `yarn dev-webgpu` (vite --mode webgpu).
+// The examples are written once; in this mode the dev server
+// 1. resolves `three` to its WebGPU build, and the WebGL-only line and
+//    postprocessing addons to the shims components-front ships, and
+// 2. passes `mode: "webgpu"` to every renderer an example creates.
+// Without `--mode webgpu` nothing here applies.
+const rendererCall =
+  /new (OBC\.SimpleRenderer|OBF\.PostproductionRenderer|OBF\.RendererWith2D)\(\s*components,\s*container\s*(\)|,\s*\{)/g;
+
+const webgpuExamples = () => ({
+  name: "examples-webgpu-mode",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    const file = id.split("?")[0].replace(/\\/g, "/");
+    if (!/\/packages\/[^/]+\/src\/.*\/example\.ts$/.test(file)) return null;
+    const out = code.replace(rendererCall, (_, renderer, end) =>
+      end === ")"
+        ? `new ${renderer}(components, container, { mode: "webgpu" })`
+        : `new ${renderer}(components, container, { mode: "webgpu", `,
+    );
+    return out === code ? null : { code: out, map: null };
   },
-  plugins: [createIndex()],
+});
+
+const webgpuAlias = () => {
+  const shims = "@thatopen/components-front/webgpu";
+  return [
+    { find: /^three$/, replacement: "three/webgpu" },
+    {
+      find: /^three\/(examples\/jsm|addons)\/lines\/(Line2|LineSegments2|LineMaterial|Wireframe)(\.js)?$/,
+      replacement: `${shims}/lines.mjs`,
+    },
+    {
+      find: /^three\/(examples\/jsm|addons)\/postprocessing\/.*$/,
+      replacement: `${shims}/webgl-addons-stub.mjs`,
+    },
+  ];
+};
+
+export default defineConfig(({ mode }) => {
+  const webgpu = mode === "webgpu";
+  return {
+    define: {
+      __FRAGMENTS_VERSION__: JSON.stringify(fragmentsPackageJson.version),
+    },
+    plugins: webgpu ? [createIndex(), webgpuExamples()] : [createIndex()],
+    ...(webgpu ? { resolve: { alias: webgpuAlias() } } : {}),
+  };
 });

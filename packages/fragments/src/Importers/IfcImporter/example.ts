@@ -18,7 +18,7 @@ import * as BUI from "@thatopen/ui";
 import Stats from "stats.js";
 // You have to import * as FRAGS from "@thatopen/fragments"
 import type { MeshPhongMaterial } from "three";
-import { Font, FontLoader } from "three/examples/jsm/Addons.js";
+import { Font, FontLoader } from "three/examples/jsm/loaders/FontLoader.js";
 import * as FRAGS from "../..";
 
 /* MD
