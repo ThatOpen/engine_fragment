@@ -122,7 +122,6 @@ export class FragmentsModel implements IFragmentsModel<true> {
   private _isLoaded = false;
   private _frozen = false;
   private _isSetup = false;
-  private _setupPromise: Promise<void> | null = null;
 
   private static _deltaModelId = "isDeltaModel";
   private _parentModelId: string | null = null;
@@ -1165,14 +1164,8 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * this directly.
    */
   _invoke(method: string, args?: any[]) {
-    // A call made while the model is being set up (e.g. from a
-    // `models.list.onItemSet` handler) waits for the worker to have it,
-    // instead of failing with "Model not found" (#343).
-    const pending = this._setupPromise;
-    if (pending) {
-      const call = () => this.threads.invoke(this.modelId, method, args);
-      return pending.then(call, call);
-    }
+    // A call made while the model is being set up waits in the connection
+    // (#343).
     return this.threads.invoke(this.modelId, method, args);
   }
 
@@ -1241,12 +1234,11 @@ export class FragmentsModel implements IFragmentsModel<true> {
   ) {
     if (this._isSetup) return;
     const setup = this._setupManager.setup(this, this._bbox, data, raw, config);
-    this._setupPromise = setup;
-    try {
-      await setup;
-    } finally {
-      if (this._setupPromise === setup) this._setupPromise = null;
-    }
+    // What is asked of this model meanwhile (e.g. from a
+    // `models.list.onItemSet` handler, by any path to the worker) waits for
+    // the worker to have it, instead of failing with "Model not found" (#343).
+    this.threads._trackSetup(this.modelId, setup);
+    await setup;
     this._isLoaded = true;
     this._isProcessing = true;
     this._isSetup = true;
