@@ -257,17 +257,25 @@ export class FragmentsModel implements IFragmentsModel<true> {
    *   loaded model without a blank frame.
    */
   async dispose(options?: { keepInScene?: boolean }) {
-    this._isLoaded = false;
-    this.visibleItems.clear();
-    this.onViewUpdated.reset();
-    await this._dataManager.dispose(
-      this,
-      this._meshManager,
-      this._alignmentsManager,
-      this._gridsManager,
-      options,
-    );
+    // Once: a second call (an editor reset after the model was disposed by hand, two owners tearing down the same
+    // model) waits for the first instead of releasing everything again, which threw in GridsManager.dispose.
+    if (this._disposing) return this._disposing;
+    this._disposing = (async () => {
+      this._isLoaded = false;
+      this.visibleItems.clear();
+      this.onViewUpdated.reset();
+      await this._dataManager.dispose(
+        this,
+        this._meshManager,
+        this._alignmentsManager,
+        this._gridsManager,
+        options,
+      );
+    })();
+    return this._disposing;
   }
+
+  private _disposing: Promise<void> | null = null;
 
   /**
    * Finalize a deferred dispose. Removes the THREE object from its parent,
