@@ -49,6 +49,8 @@ export class FragmentsIfcUtils {
    * @param modelId - The web-ifc model to read the units of.
    */
   static getUnitsFactor(ifcApi: WEBIFC.IfcAPI, modelId = 0) {
+    // A model that says no length unit, or one that can't be read, is read in
+    // metres, as before, but said so on the console.
     const unitAssignmentIds = ifcApi.GetLineIDsWithType(
       modelId,
       WEBIFC.IFCUNITASSIGNMENT
@@ -56,8 +58,14 @@ export class FragmentsIfcUtils {
 
     let result = 1;
 
-    if (unitAssignmentIds.size() === 0) return result;
+    if (unitAssignmentIds.size() === 0) {
+      console.warn(
+        "[fragments] this IFC assigns no units: its lengths are read as metres."
+      );
+      return result;
+    }
 
+    let found = false;
     for (let i = 0; i < unitAssignmentIds.size(); i++) {
       const assignmentId = unitAssignmentIds.get(i);
       const assignmentAttrs = ifcApi.GetLine(modelId, assignmentId);
@@ -68,8 +76,23 @@ export class FragmentsIfcUtils {
         const value = unit.UnitType?.value;
         if (value !== "LENGTHUNIT") continue;
 
-        result = this.getLengthUnitFactor(ifcApi, modelId, unit, 0);
+        // The last length unit assigned wins, as it always did.
+        found = true;
+        const factor = this.getLengthUnitFactor(ifcApi, modelId, unit, 0);
+        if (factor === null) {
+          const name = this.unwrap(unit?.Name) ?? "unnamed";
+          console.warn(
+            `[fragments] this IFC's length unit (${name}) could not be read: its lengths are read as metres.`
+          );
+        }
+        result = factor ?? 1;
       }
+    }
+
+    if (!found) {
+      console.warn(
+        "[fragments] this IFC assigns no length unit: its lengths are read as metres."
+      );
     }
 
     return result;
@@ -107,15 +130,23 @@ export class FragmentsIfcUtils {
   };
 
   /**
+   * Conversion based length units read by name only when their
+   * ConversionFactor can't be read.
+   */
+  private static readonly _fallbackLengthUnits: Record<string, number> = {
+    "US SURVEY FOOT": 1200 / 3937,
+  };
+
+  /**
    * The factor that converts one length unit (IfcSIUnit or
-   * IfcConversionBasedUnit) to metres.
+   * IfcConversionBasedUnit) to metres, or null when it can't be told.
    */
   private static getLengthUnitFactor(
     ifcApi: WEBIFC.IfcAPI,
     modelId: number,
     unit: any,
     depth: number,
-  ): number {
+  ): number | null {
     const name = this.unwrap(unit?.Name);
     const named =
       typeof name === "string"
@@ -144,19 +175,25 @@ export class FragmentsIfcUtils {
           const base = baseUnit
             ? this.getLengthUnitFactor(ifcApi, modelId, baseUnit, depth + 1)
             : 1;
-          return amount * base;
+          return amount * (base ?? 1);
         }
       } catch {
-        // Falls back to the SI prefix below.
+        // Falls back to the names and the SI prefix below.
       }
     }
 
+    const fallback =
+      typeof name === "string"
+        ? this._fallbackLengthUnits[name.toUpperCase()]
+        : undefined;
+    if (fallback !== undefined) return fallback;
+
     // IfcSIUnit: the only SI length unit is the metre, scaled by its prefix.
     const prefix = this.unwrap(unit?.Prefix);
-    if (typeof prefix === "string" && prefix in this._siPrefixes) {
-      return this._siPrefixes[prefix];
+    if (typeof prefix === "string") {
+      return prefix in this._siPrefixes ? this._siPrefixes[prefix] : null;
     }
-    return 1;
+    return name === "METRE" ? 1 : null;
   }
 
   private static unwrap(value: any): any {
