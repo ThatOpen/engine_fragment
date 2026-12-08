@@ -8,6 +8,8 @@
 
 ### Bug Fixes
 
+* `FragmentsModel.dispose()` can be called twice: the second call waits for the first instead of throwing in `GridsManager.dispose`.
+
 * `IfcImporter` recorded the model's coordinates only when it streamed a mesh, while `GridReader` always shifts the grids by the coordination matrix. A model without meshes (e.g. one holding only grids) kept zero coordinates, so `FragmentsModels` placed its grids off by the whole shift (hundreds of km for a georeferenced model). Such models now record the coordination matrix too. Re-import to get the corrected coordinates.
 * `IfcImporter` rounded the x direction of every transform to 3 decimals while the y direction and position kept 5, so elements placed at a non-round angle drifted by up to ~0.5 mm per metre. The x direction now keeps 5 decimals too. Re-import to get the corrected placements.
 * `setSample()` passed `high === 0` (a highlight-derived value, true for almost every non-highlighted sample) as the `visible` argument to `updateTile()`, instead of the method's own `vis` parameter (the real value `VisibilityHelper.setVisible()`/`toggleVisible()` compute from `model.itemConfig`). On models where the affected samples' LOD state doesn't otherwise change on the same tick, this means a `setVisible()`/`toggleVisible()` call updates the model's own visibility state (`getVisible()` reflects it correctly) without ever updating the corresponding tile's rendered geometry - most reliably observed on large (10k+ item) models, where the correct LOD-driven `updateVisible()` path is less frequently re-entered for the same samples than on small models.
