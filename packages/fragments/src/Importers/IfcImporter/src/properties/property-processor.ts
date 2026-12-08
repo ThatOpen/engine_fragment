@@ -402,9 +402,11 @@ export class IfcPropertyProcessor {
     }
   }
 
+  /** Adds the placement z values up to the root, or only its own when `localOnly`. */
   private async getAbsoluteElevation(
     placement: number,
     height: { value: number },
+    localOnly = false,
   ) {
     const ifcApi = await this.getIfcApi();
 
@@ -443,6 +445,7 @@ export class IfcPropertyProcessor {
     }
 
     if (
+      !localOnly &&
       localPlacementAttrs?.PlacementRelTo &&
       "value" in localPlacementAttrs.PlacementRelTo &&
       typeof localPlacementAttrs.PlacementRelTo.value === "number"
@@ -463,8 +466,11 @@ export class IfcPropertyProcessor {
     const attrOffsets: number[] = [];
     let guid: string | null = null;
 
+    const keepFileElevations = this._serializer.keepFileElevations;
+
     if (
       this._serializer.replaceSiteElevation &&
+      !keepFileElevations &&
       attrs.type &&
       typeof attrs.type === "number" &&
       attrs.type === WEBIFC.IFCSITE &&
@@ -488,11 +494,22 @@ export class IfcPropertyProcessor {
       "value" in attrs.ObjectPlacement &&
       typeof attrs.ObjectPlacement.value === "number"
     ) {
-      const height = { value: 0 };
-      await this.getAbsoluteElevation(attrs.ObjectPlacement.value, height);
-      attrs.Elevation = new WEBIFC.IFC4X3.IfcLengthMeasure(
-        height.value * this._lengthUnitsFactor,
-      );
+      if (!keepFileElevations) {
+        const height = { value: 0 };
+        await this.getAbsoluteElevation(attrs.ObjectPlacement.value, height);
+        attrs.Elevation = new WEBIFC.IFC4X3.IfcLengthMeasure(
+          height.value * this._lengthUnitsFactor,
+        );
+      } else if (attrs.Elevation === null || attrs.Elevation === undefined) {
+        // Only a missing value is filled, in the file's unit (#380).
+        const height = { value: 0 };
+        await this.getAbsoluteElevation(
+          attrs.ObjectPlacement.value,
+          height,
+          true,
+        );
+        attrs.Elevation = new WEBIFC.IFC4X3.IfcLengthMeasure(height.value);
+      }
     }
 
     let index = 0;

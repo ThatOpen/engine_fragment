@@ -82,9 +82,17 @@ function elevationsFile(options: {
   siteZ: number;
   buildingZ: number;
   storeyZ: number;
-  storeyElevation: number;
+  /** `null` writes `$` (no value). */
+  storeyElevation: number | null;
+  /** Defaults to 123456; `null` writes `$` (no value). */
+  siteRefElevation?: number | null;
 }) {
   const { unitLines, siteZ, buildingZ, storeyZ, storeyElevation } = options;
+  const step = (value: number | null) =>
+    value === null ? "$" : value.toFixed(3);
+  const siteRefElevation = step(
+    options.siteRefElevation === undefined ? 123456 : options.siteRefElevation,
+  );
   return ifcFile("IFC4", [
     ...unitLines,
     "#3=IFCCARTESIANPOINT((0.,0.,0.));",
@@ -95,7 +103,7 @@ function elevationsFile(options: {
     `#8=IFCCARTESIANPOINT((0.,0.,${siteZ.toFixed(3)}));`,
     "#9=IFCAXIS2PLACEMENT3D(#8,$,$);",
     "#10=IFCLOCALPLACEMENT($,#9);",
-    "#11=IFCSITE('0000000000000000000002',$,'Site',$,$,#10,$,$,.ELEMENT.,$,$,123456.,$,$);",
+    `#11=IFCSITE('0000000000000000000002',$,'Site',$,$,#10,$,$,.ELEMENT.,$,$,${siteRefElevation},$,$);`,
     `#12=IFCCARTESIANPOINT((0.,0.,${buildingZ.toFixed(3)}));`,
     "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
     "#14=IFCLOCALPLACEMENT(#10,#13);",
@@ -103,7 +111,7 @@ function elevationsFile(options: {
     `#16=IFCCARTESIANPOINT((0.,0.,${storeyZ.toFixed(3)}));`,
     "#17=IFCAXIS2PLACEMENT3D(#16,$,$);",
     "#18=IFCLOCALPLACEMENT(#14,#17);",
-    `#19=IFCBUILDINGSTOREY('0000000000000000000004',$,'Ground',$,$,#18,$,$,.ELEMENT.,${storeyElevation.toFixed(3)});`,
+    `#19=IFCBUILDINGSTOREY('0000000000000000000004',$,'Ground',$,$,#18,$,$,.ELEMENT.,${step(storeyElevation)});`,
     "#20=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#7,(#11));",
     "#21=IFCRELAGGREGATES('0000000000000000000006',$,$,$,#11,(#15));",
     "#22=IFCRELAGGREGATES('0000000000000000000007',$,$,$,#15,(#19));",
@@ -232,6 +240,93 @@ describe("IfcImporter elevations and length unit (issue #380)", () => {
 });
 
 /** A spatial chain Site > parent > part with one element under the part. */
+describe("IfcImporter keepFileElevations (issue #380)", () => {
+  // Millimetres, RefElevation 123456, site at z 1000, building at z 5000 on
+  // the site, storey at z 3000 on the building.
+  const placed = {
+    unitLines: millimetres,
+    siteZ: 1000,
+    buildingZ: 5000,
+    storeyZ: 3000,
+  };
+
+  test("is off by default", () => {
+    expect(new IfcImporter().keepFileElevations).toBe(false);
+  });
+
+  test(
+    "off, RefElevation and Elevation are still replaced as before",
+    async () => {
+      const text = elevationsFile({ ...placed, storeyElevation: 3000 });
+      const { items } = await convert(text);
+      const [site] = itemsOf(items, "IFCSITE");
+      const [storey] = itemsOf(items, "IFCBUILDINGSTOREY");
+      expect(site.attributes.RefElevation).toBeCloseTo(1, 6);
+      expect(storey.attributes.Elevation).toBeCloseTo(9, 6);
+    },
+    CONVERSION_TIMEOUT,
+  );
+
+  test(
+    "on, RefElevation and Elevation keep the file values",
+    async () => {
+      const text = elevationsFile({ ...placed, storeyElevation: 3000 });
+      const { items } = await convert(text, (importer) => {
+        importer.keepFileElevations = true;
+      });
+      const [site] = itemsOf(items, "IFCSITE");
+      const [storey] = itemsOf(items, "IFCBUILDINGSTOREY");
+      expect(site.attributes.RefElevation).toBe(123456);
+      expect(storey.attributes.Elevation).toBe(3000);
+    },
+    CONVERSION_TIMEOUT,
+  );
+
+  test(
+    "on, a storey without Elevation gets its local placement z",
+    async () => {
+      const text = elevationsFile({ ...placed, storeyElevation: null });
+      const { items } = await convert(text, (importer) => {
+        importer.keepFileElevations = true;
+      });
+      const [storey] = itemsOf(items, "IFCBUILDINGSTOREY");
+      expect(storey.attributes.Elevation).toBe(3000);
+    },
+    CONVERSION_TIMEOUT,
+  );
+
+  test(
+    "on, a missing Elevation stays missing when replaceStoreyElevation is off",
+    async () => {
+      const text = elevationsFile({ ...placed, storeyElevation: null });
+      const { items } = await convert(text, (importer) => {
+        importer.keepFileElevations = true;
+        importer.replaceStoreyElevation = false;
+      });
+      const [storey] = itemsOf(items, "IFCBUILDINGSTOREY");
+      expect(storey.attributes.Elevation).toBeUndefined();
+    },
+    CONVERSION_TIMEOUT,
+  );
+
+  test(
+    "on, a site without RefElevation keeps it empty (sea level can't be derived)",
+    async () => {
+      const text = elevationsFile({
+        ...placed,
+        storeyElevation: 3000,
+        siteRefElevation: null,
+      });
+      const { items } = await convert(text, (importer) => {
+        importer.keepFileElevations = true;
+      });
+      const [site] = itemsOf(items, "IFCSITE");
+      expect(site.attributes.RefElevation).toBeUndefined();
+    },
+    CONVERSION_TIMEOUT,
+  );
+});
+
 function spatialChainFile(parentLine: string, partLine: string, element: string) {
   return ifcFile("IFC4X3_ADD2", [
     "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",

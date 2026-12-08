@@ -150,6 +150,18 @@ export class IfcImporter {
   replaceSiteElevation = true;
 
   /**
+   * Whether to keep IfcSite.RefElevation and IfcBuildingStorey.Elevation as
+   * they come in the file, in the file's length unit. Opt-in; defaults to false.
+   * @remarks When true, {@link replaceSiteElevation} and
+   * {@link replaceStoreyElevation} never overwrite a value the file has. A
+   * storey without Elevation gets the z of its own placement (what IFC says
+   * the value must equal), and only if {@link replaceStoreyElevation} is on.
+   * A site without RefElevation keeps it empty: the height above sea level
+   * can't be derived from the placements.
+   */
+  keepFileElevations = false;
+
+  /**
    * Whether the generated materials should render both faces (double-sided)
    * instead of just the front face.
    * @remarks Some exporters (e.g. certain Revit pipelines) produce geometry
