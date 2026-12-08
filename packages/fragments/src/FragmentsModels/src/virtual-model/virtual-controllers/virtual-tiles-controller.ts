@@ -76,11 +76,13 @@ export class VirtualTilesController {
   private readonly _meshConnection: MeshConnection;
   private readonly _samples: ItemConfigController;
   /**
-   * Samples whose cached highlight id no longer means what it meant (#344): highlight ids are reclaimed when nothing is
-   * highlighted (`forgetHighlights`) and the same numbers handed out again for other definitions, so comparing ids alone said
-   * «unchanged» and the meshes kept the old colour. Compared as changed until the sample is written again.
+   * Highlight ids are reclaimed when nothing is highlighted (`forgetHighlights`) and the same numbers handed out again for
+   * other definitions, so comparing ids alone said «unchanged» and the meshes kept the old colour (#344). Each reclaim starts
+   * a new highlight generation; a sample remembers the generation it was last written in, and a cached highlight id from an
+   * older generation compares as changed. Checked per sample when the tile pass reaches it, so a reclaim costs nothing.
    */
-  private readonly _staleHighlight: Uint8Array;
+  private readonly _sampleHighlightGeneration: Uint8Array;
+  private _highlightGeneration = 0;
   private readonly _tileIdGenerator = new CRC();
   private readonly _tiles = new Map<number, TileData>();
   private readonly _tilesChanged = new Set<number>();
@@ -179,7 +181,7 @@ export class VirtualTilesController {
     this.meshes = data.model.meshes() as Meshes;
     this._sampleAmount = this.meshes.samplesLength();
     this._samples = new ItemConfigController(this._sampleAmount);
-    this._staleHighlight = new Uint8Array(this._sampleAmount);
+    this._sampleHighlightGeneration = new Uint8Array(this._sampleAmount);
     this._samplesDimensions = new Int32Array(this._sampleAmount);
     this._sampleLodClass = new Uint8Array(this._sampleAmount);
     this._sampleLodState = new Uint8Array(this._sampleAmount);
@@ -196,8 +198,12 @@ export class VirtualTilesController {
    * changed on the next pass, whatever number it gets now (#344).
    */
   forgetHighlights() {
-    for (let id = 0; id < this._sampleAmount; id++) {
-      if (this._samples.getHighlight(id) !== 0) this._staleHighlight[id] = 1;
+    this._highlightGeneration++;
+    if (this._highlightGeneration > 255) {
+      // Generation 0 is never current again after the first reclaim: every sample is marked as from an older one, so a
+      // sample not written for 255 reclaims can't be taken as current when the counter wraps.
+      this._highlightGeneration = 1;
+      this._sampleHighlightGeneration.fill(0);
     }
   }
 
@@ -986,9 +992,13 @@ export class VirtualTilesController {
   }
 
   private hasHighlightChanged(id: number, highlight: number) {
-    if (this._staleHighlight[id] === 1) return true;
     const currentHighlight = this._samples.getHighlight(id);
-    return highlight !== currentHighlight;
+    if (highlight !== currentHighlight) return true;
+    // Same number: changed only if it was cached before the ids were reclaimed.
+    return (
+      currentHighlight !== 0 &&
+      this._sampleHighlightGeneration[id] !== this._highlightGeneration
+    );
   }
 
   private hasVisibleChanged(id: number, visible: boolean) {
@@ -1061,7 +1071,7 @@ export class VirtualTilesController {
   private setSample(id: number, vis: boolean, high: number, lod: CurrentLod) {
     this._samples.setVisible(id, vis);
     this._samples.setHighlight(id, high);
-    this._staleHighlight[id] = 0;
+    this._sampleHighlightGeneration[id] = this._highlightGeneration;
     const tileIds = this.getTileIds(id, lod);
     if (tileIds === undefined) return;
     MiscHelper.forEach(tileIds, (tileId) => {

@@ -200,9 +200,34 @@ describe("tile generation yields", () => {
     // Nothing highlighted any more: the ids are reclaimed, and 24 will mean another definition.
     tiles.forgetHighlights();
     expect(tiles.hasHighlightChanged(0, 24)).toBe(true);
-    // Written again, it compares as usual.
-    tiles._samples.setHighlight(0, 24);
-    tiles._staleHighlight[0] = 0;
+    // Written again by the tile pass, it compares as usual.
+    tiles.setSample(0, true, 24, tiles._sampleLodState[0]);
+    expect(tiles.hasHighlightChanged(0, 24)).toBe(false);
+    // A sample that held no highlight is not touched by a reclaim.
+    tiles._samples.setHighlight(1, 0);
+    tiles.forgetHighlights();
+    expect(tiles.hasHighlightChanged(1, 0)).toBe(false);
+  });
+
+  test("forgetting the highlight ids does not walk every sample (#344)", async () => {
+    const virtual = model("small_test.frag");
+    await virtual.setupData();
+    const tiles = (virtual as any).tiles;
+    const read = vi.spyOn(tiles._samples, "getHighlight");
+    tiles.forgetHighlights();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  test("a sample left untouched across many reclaims still compares as changed (#344)", async () => {
+    const virtual = model("small_test.frag");
+    await virtual.setupData();
+    const tiles = (virtual as any).tiles;
+    tiles.setSample(0, true, 24, tiles._sampleLodState[0]);
+    for (let i = 0; i < 700; i++) {
+      tiles.forgetHighlights();
+      expect(tiles.hasHighlightChanged(0, 24)).toBe(true);
+    }
+    tiles.setSample(0, true, 24, tiles._sampleLodState[0]);
     expect(tiles.hasHighlightChanged(0, 24)).toBe(false);
   });
 });
