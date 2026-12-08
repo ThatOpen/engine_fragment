@@ -46,7 +46,8 @@ world.camera = new OBC.OrthoPerspectiveCamera(components);
 
 components.init();
 
-world.camera.controls.setLookAt(12, 6, 8, 0, 0, -10);
+// From outside the structure (about 30 x 10 x 24 m), close enough for its members to draw as geometry.
+world.camera.controls.setLookAt(45, 24, 45, 15, 4, 12);
 
 world.renderer.three.shadowMap.enabled = true;
 world.renderer.three.shadowMap.type = THREE.VSMShadowMap;

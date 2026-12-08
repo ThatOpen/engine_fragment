@@ -42,7 +42,9 @@ world.camera = new OBC.OrthoPerspectiveCamera(components);
 
 components.init();
 
-world.camera.controls.setLookAt(12, 6, 8, 0, 0, -10);
+// Close enough for the rebars to draw as geometry: from farther away they are a few pixels thick and the
+// fragments LOD draws them as lines.
+world.camera.controls.setLookAt(3.5, 2.3, 3.5, 0.5, 0.8, 0.5);
 
 world.renderer.three.shadowMap.enabled = true;
 world.renderer.three.shadowMap.type = THREE.VSMShadowMap;
