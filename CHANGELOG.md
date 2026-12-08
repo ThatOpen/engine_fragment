@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.6.2 (2026-12-09)
 
 ### Features
 
