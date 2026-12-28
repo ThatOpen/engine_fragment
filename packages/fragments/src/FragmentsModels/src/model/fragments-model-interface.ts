@@ -42,7 +42,7 @@ export type DrawChunk = {
 export interface IModelData<Async extends boolean> {
   getSpatialStructure(): Promisify<SpatialTreeItem, Async>;
   getCategories(): Promisify<string[], Async>;
-  getMetadata<T extends Record<string, any>>(): Promisify<T, Async>;
+  getMetadata<T extends Record<string, any>>(): Promisify<T | null, Async>;
   getCRS(): Promisify<CRSData | null, Async>;
   getMaxLocalId(): Promisify<number, Async>;
   getLocalIds(): Promisify<number[], Async>;

@@ -425,8 +425,8 @@ export class FragmentsModel implements IFragmentsModel<true> {
   }
 
   /**
-   * Get the metadata of the model. Null, though the type doesn't say so, if
-   * the model was saved without metadata.
+   * Get the metadata of the model. Returns null if the model was saved without
+   * metadata.
    */
   getMetadata<T extends Record<string, any> = Record<string, any>>() {
     return this._dataManager.getMetadata<T>(this);

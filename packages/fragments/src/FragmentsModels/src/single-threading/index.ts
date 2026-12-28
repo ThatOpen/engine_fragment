@@ -220,11 +220,11 @@ export class SingleThreadedFragmentsModel implements IFragmentsModel<false> {
   }
 
   /**
-   * Get the metadata of the model. Null, though the type doesn't say so, if
-   * the model was saved without metadata.
+   * Get the metadata of the model. Returns null if the model was saved without
+   * metadata.
    */
   getMetadata<T extends Record<string, any> = Record<string, any>>() {
-    return this._virtualModel.getMetadata() as T;
+    return this._virtualModel.getMetadata() as T | null;
   }
 
   /**
