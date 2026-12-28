@@ -1,0 +1,175 @@
+import { readFile } from "fs/promises";
+import * as path from "path";
+import * as THREE from "three";
+import { beforeAll, describe, expect, test } from "vitest";
+import {
+  IfcImporter,
+  type ImportedRepresentation,
+  type IRepresentationResolver,
+} from "..";
+import { SingleThreadedFragmentsModel } from "../../../FragmentsModels";
+import type { ShellData } from "../../../Utils";
+
+const assetDir = path.resolve(import.meta.dirname, "../../../../../..");
+const webIfcDir = path.dirname(import.meta.resolve("web-ifc"));
+
+const GUID_A = "0PlateAAAAAAAAAAAAAAAA0";
+const GUID_B = "0PlateBBBBBBBBBBBBBBBB0";
+
+/** Rounded to 0.1 mm, deduplicated and sorted, so point order doesn't matter. */
+const corners = (points: Iterable<THREE.Vector3>) =>
+  [
+    ...new Set(
+      Array.from(points, (p) =>
+        p
+          .toArray()
+          .map((v) => Math.round(v * 1e4) + 0)
+          .join(),
+      ),
+    ),
+  ].sort();
+
+/**
+ * The mesh of each plate, with its corners relative to the model's origin.
+ * @param modelId Has to be unique, as geometry is cached by model id.
+ */
+const readPlates = (modelId: string, bytes: Uint8Array) => {
+  const model = new SingleThreadedFragmentsModel(modelId, bytes);
+  const ids = model.getLocalIdsByGuids([GUID_A, GUID_B]) as number[];
+  return model.getItemsGeometry(ids).map((meshes) => {
+    expect(meshes).toHaveLength(1);
+    const [{ representationId, positions, transform }] = meshes;
+    const points: THREE.Vector3[] = [];
+    for (let i = 0; i < positions!.length; i += 3) {
+      points.push(
+        new THREE.Vector3().fromArray(positions!, i).applyMatrix4(transform),
+      );
+    }
+    return { representationId, corners: corners(points) };
+  });
+};
+
+/** The corners of a representation, placed with the given transform. */
+const placedCorners = (
+  { geometry }: ImportedRepresentation,
+  transform: THREE.Matrix4,
+) =>
+  corners(
+    (geometry as ShellData).points.map((p) =>
+      new THREE.Vector3().fromArray(p).applyMatrix4(transform),
+    ),
+  );
+
+/**
+ * The two plates of `dedup_repro.ifc` differ only in where their holes are.
+ */
+describe("representationResolver", () => {
+  let bytes: Uint8Array;
+  let plain: Uint8Array;
+
+  const convert = (representationResolver?: IRepresentationResolver) => {
+    const importer = new IfcImporter();
+    importer.wasm = { path: webIfcDir + path.sep, absolute: true };
+    return importer.process({
+      id: "resolver",
+      bytes,
+      raw: true,
+      representationResolver,
+    });
+  };
+
+  beforeAll(async () => {
+    bytes = await readFile(
+      path.resolve(assetDir, "resources/ifc/dedup_repro.ifc"),
+    );
+    plain = await convert();
+  }, 60_000);
+
+  test("stores the representations that resolve leaves out as they are", async () => {
+    let count = 0;
+    const unchanged = await convert({
+      add: () => count++,
+      resolve: () => new Map(),
+    });
+    expect(count).toBe(2);
+    expect(Buffer.from(unchanged).equals(Buffer.from(plain))).toBe(true);
+  }, 60_000);
+
+  test("gives resolve the instances of each representation", async () => {
+    const [plainA, plainB] = readPlates("instances", plain);
+    const reps: ImportedRepresentation[] = [];
+    let found: { guid: string; corners: string[] }[][] = [];
+    await convert({
+      add: (rep) => reps.push(rep),
+      resolve: ({ instancesOf }) => {
+        found = reps.map((rep) =>
+          Array.from(instancesOf(rep.id), (instance) => ({
+            guid: instance.guid,
+            corners: placedCorners(
+              rep,
+              instance.getTransform(new THREE.Matrix4()),
+            ),
+          })),
+        );
+        return new Map();
+      },
+    });
+    for (const { metrics } of reps) {
+      expect(metrics!.area).toBeGreaterThan(0);
+      expect(metrics!.volume).toBeGreaterThan(0);
+    }
+    expect(found).toEqual([
+      [{ guid: GUID_A, corners: plainA.corners }],
+      [{ guid: GUID_B, corners: plainB.corners }],
+    ]);
+  }, 60_000);
+
+  test("stores representations that resolve to the same geometry once", async () => {
+    const [plainA, plainB] = readPlates("before-merge", plain);
+    expect(plainA.representationId).not.toBe(plainB.representationId);
+    expect(plainA.corners).not.toEqual(plainB.corners);
+
+    // Both plates become plate A, moved and turned away from where it was.
+    const position = new THREE.Vector3(1, 2, 3);
+    const rotation = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 0, 1),
+      Math.PI / 2,
+    );
+    const reps: ImportedRepresentation[] = [];
+    let plateAInPlaceOfB: string[] = [];
+    const merged = await convert({
+      add: (rep) => reps.push(rep),
+      resolve: ({ instancesOf }) => {
+        const [repA, repB] = reps;
+        const [instanceB] = instancesOf(repB.id);
+        plateAInPlaceOfB = placedCorners(
+          repA,
+          instanceB.getTransform(new THREE.Matrix4()),
+        );
+
+        const shell = repA.geometry as ShellData;
+        const inverse = rotation.clone().invert();
+        const points = shell.points.map((p) =>
+          new THREE.Vector3()
+            .fromArray(p)
+            .sub(position)
+            .applyQuaternion(inverse),
+        );
+        const geometry: ShellData = {
+          ...shell,
+          points: points.map((p) => p.toArray()),
+          bbox: new THREE.Box3().setFromPoints(points),
+        };
+        const resolved = { geometry, transform: { position, rotation } };
+        return new Map(reps.map(({ id }) => [id, resolved]));
+      },
+    });
+
+    const [mergedA, mergedB] = readPlates("merged", merged);
+    expect(mergedA.representationId).toBe(mergedB.representationId);
+    expect(mergedA.corners).toEqual(plainA.corners);
+    // Plate B has the shape of plate A, but stays where it was.
+    expect(mergedB.corners).toEqual(plateAInPlaceOfB);
+    expect(mergedB.corners).not.toEqual(plainA.corners);
+  }, 60_000);
+});

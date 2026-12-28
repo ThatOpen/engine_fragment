@@ -3,7 +3,6 @@ import * as THREE from "three";
 import * as WEBIFC from "web-ifc";
 import * as TFB from "../../../../Schema";
 import {
-  GeometryData,
   IfcElement,
   IfcFileReader,
   IfcLocalTransform,
@@ -14,6 +13,10 @@ import { AlignmentData, GridData } from "../../../../FragmentsModels";
 import { IfcImporter } from "../..";
 import { ProcessData } from "../types";
 import { GeomsFbUtils } from "../../../../Utils/shells";
+import {
+  RepresentationResolver,
+  type StoredGeometry,
+} from "./representation-resolver";
 
 interface GeometriesProcessData extends ProcessData {
   builder: FB.Builder;
@@ -50,11 +53,6 @@ export class IfcGeometryProcessor {
       px: 0, py: 0, pz: 0,
     };
 
-    const geometries: {
-      geometry: GeometryData;
-      id: number;
-    }[] = [];
-
     const alignments: AlignmentData[] = [];
     const grids: GridData[] = [];
 
@@ -78,8 +76,10 @@ export class IfcGeometryProcessor {
 
     // reader.isolatedMeshes = new Set([22835]);
 
+    const resolver = new RepresentationResolver(data.representationResolver);
+
     reader.onGeometryLoaded = (geometry) => {
-      geometries.push(geometry);
+      resolver.add(geometry);
     };
 
     reader.onElementLoaded = (element) => {
@@ -111,6 +111,14 @@ export class IfcGeometryProcessor {
     };
 
     await reader.load(data);
+
+    let geometries: StoredGeometry[];
+    try {
+      geometries = resolver.buildGeometries(items, localTransforms);
+    } catch (error) {
+      reader.takeIfcAPI()?.Dispose();
+      throw error;
+    }
 
     // Create geometry
 

@@ -7,7 +7,7 @@ import * as TFB from "../../../../Schema";
 import { CivilReader } from "./ifc/civil-reader";
 import { AlignmentData, GridData } from "../../../../FragmentsModels";
 import { IfcImporter } from "../..";
-import { ProcessData } from "../types";
+import { ImportedRepresentation, ProcessData } from "../types";
 import { GridReader, GridReadError } from "./grid-reader";
 import { SpaceBoundaryReader } from "./space-boundary-reader";
 import { Hasher } from "./geometry-hash";
@@ -162,8 +162,7 @@ export class IfcFileReader {
     yDirection: number[];
   }) => void = () => {};
 
-  onGeometryLoaded: (data: { id: number; geometry: GeometryData }) => void =
-    () => {};
+  onGeometryLoaded: (data: ImportedRepresentation) => void = () => {};
 
   onLocalTransformLoaded: (localTransform: IfcLocalTransform) => void =
     () => {};
@@ -842,6 +841,7 @@ export class IfcFileReader {
         this.onGeometryLoaded({
           id: geometryData.id,
           geometry: geomData,
+          metrics: { area: areaSum, volume },
         });
       } catch (error) {
         console.log(`Fragments: Problematic geometry: ${geometryData.id}`);
