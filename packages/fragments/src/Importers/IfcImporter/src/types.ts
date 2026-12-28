@@ -30,7 +30,7 @@ export interface RepresentationInstance {
 }
 
 /** A unique representation of the file, left after exact duplicates are removed. */
-export interface ImportedRepresentation {
+export interface LoadedRepresentation {
   /** Unique within one conversion only. */
   id: number;
   /** Don't modify it, as it is stored if the representation is left out of the result. */
@@ -41,6 +41,10 @@ export interface ImportedRepresentation {
    * meshes, so not for swept disks (rebars) or space boundaries.
    */
   metrics?: { area: number; volume: number };
+}
+
+/** A {@link LoadedRepresentation} with its instances, known once all the geometry has been read. */
+export interface ImportedRepresentation extends LoadedRepresentation {
   /**
    * Every instance in the output model. An element that has several is
    * returned several times. Can only be read until

@@ -4,6 +4,7 @@ import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
   ResolveContext,
   IRepresentationResolver,
+  LoadedRepresentation,
   RepresentationInstance,
   ResolvedRepresentation,
 } from "../types";
@@ -11,7 +12,6 @@ import type {
   GeometryData,
   IfcElement,
   IfcLocalTransform,
-  LoadedRepresentation,
 } from "./ifc-file-reader";
 
 /** A geometry to store, with the id the elements refer to it by. */
@@ -40,6 +40,13 @@ interface InstanceIndex {
   slots: Uint32Array;
 }
 
+/** What the instances are read from. */
+interface ContextSource {
+  representations: LoadedRepresentation[];
+  items: PlacedElement[];
+  localTransforms: IfcLocalTransform[];
+}
+
 /** Reused, as there can be close to a million transforms to read. */
 const tempTransform: RawTransformData = {
   position: [0, 0, 0],
@@ -55,6 +62,34 @@ function setLocalMatrix(target: THREE.Matrix4, { data }: IfcLocalTransform) {
     yDirection[i] = data[i + 6];
   }
   return GeomsFbUtils.matrixFromTransform(tempTransform, target);
+}
+
+function indexInstances({
+  representations,
+  items,
+}: ContextSource): InstanceIndex {
+  const orders = new Map(representations.map(({ id }, i) => [id, i]));
+  const starts = new Uint32Array(orders.size + 1);
+  for (const { element } of items) {
+    for (const { id } of element.geometries) {
+      starts[orders.get(id)! + 1]++;
+    }
+  }
+  for (let i = 1; i < starts.length; i++) starts[i] += starts[i - 1];
+
+  const count = starts[starts.length - 1];
+  const itemIndices = new Uint32Array(count);
+  const slots = new Uint32Array(count);
+  const next = starts.slice();
+  for (let i = 0; i < items.length; i++) {
+    const { geometries } = items[i].element;
+    for (let slot = 0; slot < geometries.length; slot++) {
+      const at = next[orders.get(geometries[slot].id)!]++;
+      itemIndices[at] = i;
+      slots[at] = slot;
+    }
+  }
+  return { starts, itemIndices, slots };
 }
 
 /**
@@ -96,18 +131,21 @@ export class RepresentationResolver implements IRepresentationResolver {
     items: PlacedElement[],
     localTransforms: IfcLocalTransform[],
   ): Promise<StoredGeometry[]> {
-    if (!this._custom) return this._representations;
+    const representations = this._representations;
+    this._representations = [];
+    if (!this._custom) return representations;
 
-    const { context, close } = this.createContext({ items, localTransforms });
+    const { context, close } = this.createContext({
+      representations,
+      items,
+      localTransforms,
+    });
     let resolved: Map<number, ResolvedRepresentation>;
     try {
       resolved = await this.resolve(context);
     } finally {
       close();
     }
-    const representations = this._representations;
-    // Lets go of the geometry that gets replaced
-    this._representations = [];
 
     const geometries: StoredGeometry[] = [];
     /**
@@ -180,18 +218,12 @@ export class RepresentationResolver implements IRepresentationResolver {
     return geometries;
   }
 
-  private createContext(data: {
-    items: PlacedElement[];
-    localTransforms: IfcLocalTransform[];
-  }) {
+  private createContext(data: ContextSource) {
     /**
      * Let go of on closing, so a representation that the custom resolver keeps
      * doesn't keep every element.
      */
-    let source: {
-      items: PlacedElement[];
-      localTransforms: IfcLocalTransform[];
-    } | null = data;
+    let source: ContextSource | null = data;
     const read = () => {
       if (!source) {
         throw new Error(
@@ -201,13 +233,12 @@ export class RepresentationResolver implements IRepresentationResolver {
       return source;
     };
 
-    const indexInstances = this.indexInstances.bind(this);
     /** Built on first use, as not every resolver needs it. */
     let index: InstanceIndex | null = null;
     const local = new THREE.Matrix4();
 
     function* iterate(order: number): Generator<RepresentationInstance> {
-      index ??= indexInstances(read().items);
+      index ??= indexInstances(read());
       const { starts, itemIndices, slots } = index;
       for (let i = starts[order]; i < starts[order + 1]; i++) {
         const item = read().items[itemIndices[i]];
@@ -228,7 +259,7 @@ export class RepresentationResolver implements IRepresentationResolver {
     }
 
     const context: ResolveContext = {
-      representations: this._representations.map((representation, order) => ({
+      representations: data.representations.map((representation, order) => ({
         ...representation,
         instances: { [Symbol.iterator]: () => iterate(order) },
       })),
@@ -241,30 +272,5 @@ export class RepresentationResolver implements IRepresentationResolver {
         index = null;
       },
     };
-  }
-
-  private indexInstances(items: PlacedElement[]): InstanceIndex {
-    const orders = new Map(this._representations.map(({ id }, i) => [id, i]));
-    const starts = new Uint32Array(orders.size + 1);
-    for (const { element } of items) {
-      for (const { id } of element.geometries) {
-        starts[orders.get(id)! + 1]++;
-      }
-    }
-    for (let i = 1; i < starts.length; i++) starts[i] += starts[i - 1];
-
-    const count = starts[starts.length - 1];
-    const itemIndices = new Uint32Array(count);
-    const slots = new Uint32Array(count);
-    const next = starts.slice();
-    for (let i = 0; i < items.length; i++) {
-      const { geometries } = items[i].element;
-      for (let slot = 0; slot < geometries.length; slot++) {
-        const at = next[orders.get(geometries[slot].id)!]++;
-        itemIndices[at] = i;
-        slots[at] = slot;
-      }
-    }
-    return { starts, itemIndices, slots };
   }
 }

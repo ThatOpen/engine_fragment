@@ -7,7 +7,7 @@ import * as TFB from "../../../../Schema";
 import { CivilReader } from "./ifc/civil-reader";
 import { AlignmentData, GridData } from "../../../../FragmentsModels";
 import { IfcImporter } from "../..";
-import { ImportedRepresentation, ProcessData } from "../types";
+import { LoadedRepresentation, ProcessData } from "../types";
 import { GridReader, GridReadError } from "./grid-reader";
 import { SpaceBoundaryReader } from "./space-boundary-reader";
 import { Hasher } from "./geometry-hash";
@@ -26,9 +26,6 @@ export type CircleExtrusionData = {
 };
 
 export type GeometryData = ShellData | CircleExtrusionData;
-
-/** A representation as it is read, when its instances aren't known yet. */
-export type LoadedRepresentation = Omit<ImportedRepresentation, "instances">;
 
 export type IfcLocalTransform = {
   id: number;
