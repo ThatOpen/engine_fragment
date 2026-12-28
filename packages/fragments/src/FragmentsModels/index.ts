@@ -197,6 +197,19 @@ export class FragmentsModels {
   /** How to abort each load in flight, see {@link abort}. */
   private readonly _loadAborts = new Map<string, () => void>();
 
+  /**
+   * By modelId, the last load waiting for the model it replaces to be
+   * disposed.
+   */
+  private readonly _replacements = new Map<
+    string,
+    {
+      disposal: Promise<void>;
+      baseCoordinates: number[] | null;
+      aborted: boolean;
+    }
+  >();
+
   private _isDisposed = false;
   private _autoRedrawInterval: any = null;
   private _lastUpdate = 0;
@@ -284,7 +297,7 @@ export class FragmentsModels {
    * Loads a fragments model from an ArrayBuffer.
    * @param buffer - The ArrayBuffer containing the fragments data to load.
    * @param options - Configuration options for loading the model.
-   * @param options.modelId - Unique identifier for the model. Loading an ID that is already loaded or still loading throws; dispose the existing model first.
+   * @param options.modelId - Unique identifier for the model. Loading an ID that is already loaded or still loading is deprecated: it logs a warning and disposes the existing model, whose load, if still in flight, rejects with a {@link LoadAbortedError}. Dispose the existing model first.
    * @param options.camera - Optional camera to use for model culling and LOD.
    * @param options.clippingPlanes - Optional clipping planes (world space) to cull against. The array is kept by reference and read on every view refresh; see {@link FragmentsModel.useClippingPlanes}.
    * @param options.raw - Whether the buffer is raw (uncompressed) or deflated. If omitted, it is auto-detected from the buffer (see {@link isRawBuffer}).
@@ -336,13 +349,33 @@ export class FragmentsModels {
       throw new LoadAbortedError(modelId);
     }
 
-    // Both threads key all model state by ID, so a second load under the same
-    // ID would clobber the first. The model enters `models.list` before the
-    // first await, which covers in-flight loads.
-    if (this.models.list.has(modelId)) {
-      throw new Error(
-        `Fragments: model "${modelId}" is already loaded or loading. Dispose it first or use a different modelId.`,
+    // Apps rely on loading a taken ID, so it only warns, and the new model
+    // replaces the existing one. A model enters `models.list` before the
+    // first await below, which covers in-flight loads.
+    const existing = this.models.list.get(modelId);
+    const replacing = this._replacements.get(modelId);
+    if (existing || replacing) {
+      console.warn(
+        `Fragments: model "${modelId}" is already loaded or loading, so it is disposed and replaced. This is deprecated: dispose it first or use a different modelId.`,
       );
+      // Both threads key all model state by ID, so the existing model has to
+      // be gone first. Of the loads that wait for it, the last one goes on.
+      const { baseCoordinates } = this;
+      const replacement = {
+        disposal: replacing?.disposal ?? existing!.dispose(),
+        baseCoordinates: replacing?.baseCoordinates ?? baseCoordinates,
+        aborted: false,
+      };
+      this._replacements.set(modelId, replacement);
+      await replacement.disposal;
+      const isLast = this._replacements.get(modelId) === replacement;
+      if (isLast) this._replacements.delete(modelId);
+      if (!isLast || replacement.aborted || signal?.aborted) {
+        throw new LoadAbortedError(modelId);
+      }
+      // Reset if it was the only model. The new one takes its place, so it
+      // is still placed relative to the same base.
+      this.baseCoordinates ??= replacement.baseCoordinates;
     }
 
     // Record the model's group before we issue any worker request so the
@@ -462,8 +495,13 @@ export class FragmentsModels {
     } finally {
       model._disposedSignal.removeEventListener("abort", abortLoading);
       signal?.removeEventListener("abort", onAbort);
-      this._loadAborts.delete(modelId);
-      this._progressCallbacks.delete(modelId);
+      // The load that replaces this one may have set its own already.
+      if (this._loadAborts.get(modelId) === onAbort) {
+        this._loadAborts.delete(modelId);
+      }
+      if (this._progressCallbacks.get(modelId) === onProgress) {
+        this._progressCallbacks.delete(modelId);
+      }
     }
 
     if (camera) {
@@ -534,6 +572,8 @@ export class FragmentsModels {
    * @param modelId - The unique identifier of the model to abort.
    */
   abort(modelId: string) {
+    const replacement = this._replacements.get(modelId);
+    if (replacement) replacement.aborted = true;
     this._loadAborts.get(modelId)?.();
   }
 

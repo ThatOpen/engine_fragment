@@ -246,37 +246,91 @@ test("the same model ID loads normally after an aborted load", async () => {
   expect(abortRequests()).toHaveLength(1);
 });
 
-test("loading an ID that is already loaded rejects and keeps the loaded model", async () => {
-  const first = fragments.load(buffer(), { modelId: "m" });
+test("loading an ID that is already loaded warns and replaces the loaded model", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   setup.resolve();
-  coordinates.resolve([0, 0, 0]);
-  const model = await first;
+  coordinates.resolve([1, 2, 3]);
+  const first = await fragments.load(buffer(), { modelId: "m" });
+  const parent = first.object.clone().add(first.object);
+  expect(warn).not.toHaveBeenCalled();
 
-  await expect(fragments.load(buffer(), { modelId: "m" })).rejects.toThrow(
-    /already loaded or loading/,
+  coordinates = deferred();
+  coordinates.resolve([4, 2, 3]);
+  const second = await fragments.load(buffer(), { modelId: "m" });
+
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('"m" is already loaded or loading'),
   );
-  expect(FragmentsModel.prototype._setup).toHaveBeenCalledTimes(1);
-  expect(model.dispose).not.toHaveBeenCalled();
-  expect(fragments.models.list.get("m")).toBe(model);
+  expect(first._disposedSignal.aborted).toBe(true);
+  expect(parent.children).toEqual([]);
+  expect(second._disposedSignal.aborted).toBe(false);
+  expect(fragments.models.list.get("m")).toBe(second);
+  // Placed relative to the same base, though the only model was replaced.
+  expect(fragments.baseCoordinates).toEqual([1, 2, 3]);
+  expect(second.object.position.toArray()).toEqual([-3, 0, 0]);
 });
 
-test("loading an ID that is still loading rejects and leaves the in-flight load alone", async () => {
-  const controller = new AbortController();
-  const first = fragments.load(buffer(), {
-    modelId: "m",
-    signal: controller.signal,
-  });
+test("loading an ID that is still loading aborts the load in flight", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  fragments.settings.autoCoordinate = false;
+  const first = fragments.load(buffer(), { modelId: "m" });
+  const rejected = expect(first).rejects.toBeInstanceOf(LoadAbortedError);
+  await flush();
+  setup = deferred();
+  setup.resolve();
+
+  const second = await fragments.load(buffer(), { modelId: "m" });
+
+  await rejected;
+  expect(second._disposedSignal.aborted).toBe(false);
+  expect(fragments.models.list.get("m")).toBe(second);
+});
+
+test("a replacing load stays abortable after the load it replaced ends", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const first = fragments.load(buffer(), { modelId: "m" });
+  const rejected = expect(first).rejects.toBeInstanceOf(LoadAbortedError);
+  await flush();
+  setup = deferred();
+  const second = fragments.load(buffer(), { modelId: "m" });
+  await rejected;
   await flush();
 
-  await expect(
-    fragments.load(buffer(), { modelId: "m", signal: controller.signal }),
-  ).rejects.toThrow(/already loaded or loading/);
-  expect(FragmentsModel.prototype._setup).toHaveBeenCalledTimes(1);
+  fragments.abort("m");
 
-  // Only the first load listens to the signal.
-  controller.abort();
-  await expect(first).rejects.toBeInstanceOf(LoadAbortedError);
-  expect(abortRequests()).toHaveLength(1);
+  await expect(second).rejects.toBeInstanceOf(LoadAbortedError);
+  expect(fragments.models.list.size).toBe(0);
+});
+
+test("the last of several loads of an ID wins", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  fragments.settings.autoCoordinate = false;
+  const loads = [fragments.load(buffer(), { modelId: "m" })];
+  setup = deferred();
+  setup.resolve();
+  loads.push(fragments.load(buffer(), { modelId: "m" }));
+  loads.push(fragments.load(buffer(), { modelId: "m" }));
+
+  const [first, second, third] = await Promise.allSettled(loads);
+
+  expect(first).toMatchObject({ reason: expect.any(LoadAbortedError) });
+  expect(second).toMatchObject({ reason: expect.any(LoadAbortedError) });
+  const [model] = fragments.models.list.values();
+  expect(third).toMatchObject({ value: model });
+});
+
+test("abort(modelId) also aborts a load right after it replaces a model", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  fragments.settings.autoCoordinate = false;
+  setup.resolve();
+  await fragments.load(buffer(), { modelId: "m" });
+
+  const load = fragments.load(buffer(), { modelId: "m" });
+  fragments.abort("m");
+
+  await expect(load).rejects.toBeInstanceOf(LoadAbortedError);
+  expect(fragments.models.list.size).toBe(0);
 });
 
 test("disposing a model mid-load rejects its load, even if the worker then finishes", async () => {
