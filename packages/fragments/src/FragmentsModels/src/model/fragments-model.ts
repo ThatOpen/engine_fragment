@@ -24,7 +24,7 @@ import {
 
 import { Cloned } from "../multithreading/cloned";
 import { FragmentsConnection } from "../multithreading/fragments-connection";
-import type { VirtualFragmentsModel } from "../virtual-model/virtual-fragments-model";
+import type { RemoteMethods } from "../multithreading/remote-methods";
 import { MiscHelper } from "../utils";
 import { MeshManager } from "./mesh-manager";
 
@@ -46,98 +46,6 @@ import { SequenceManager } from "./sequence-manager";
 import { SetupManager } from "./setup-manager";
 import { ViewManager } from "./view-manager";
 import { VisibilityManager } from "./visibility-manager";
-
-/**
- * The methods of a model's worker-side counterpart that the main thread
- * calls, see {@link FragmentsModel._invoke}. Their arguments and results are
- * copied between threads, so they must hold data only: no functions, and
- * class instances arrive as plain objects.
- */
-type RemoteMethods = Pick<
-  VirtualFragmentsModel,
-  | "edit"
-  | "getAlignments"
-  | "getAttributeNames"
-  | "getAttributeTypes"
-  | "getAttributeValues"
-  | "getAttributesUniqueValues"
-  | "getBuffer"
-  | "getCRS"
-  | "getCategories"
-  | "getCoordinates"
-  | "getElementsData"
-  | "getGeometries"
-  | "getGlobalTransforms"
-  | "getGlobalTransformsIds"
-  | "getGlobalTransformsIdsOfItems"
-  | "getGrids"
-  | "getGuids"
-  | "getGuidsByLocalIds"
-  | "getHighlight"
-  | "getHighlightItemIds"
-  | "getIndexEntry"
-  | "getIndexInfo"
-  | "getIndexKey"
-  | "getIndexKeys"
-  | "getIndexNames"
-  | "getIndexValues"
-  | "getInverseIndexEntry"
-  | "getItemAttributes"
-  | "getItemCategory"
-  | "getItemDrawChunks"
-  | "getItemRelations"
-  | "getItemSnapData"
-  | "getItems"
-  | "getItemsByQuery"
-  | "getItemsByVisibility"
-  | "getItemsChildren"
-  | "getItemsData"
-  | "getItemsGeometry"
-  | "getItemsIds"
-  | "getItemsMaterialDefinition"
-  | "getItemsOfCategories"
-  | "getItemsVolume"
-  | "getItemsWithGeometry"
-  | "getItemsWithGeometryCategories"
-  | "getLocalIds"
-  | "getLocalIdsByGuids"
-  | "getLocalIdsFromItemIds"
-  | "getLocalTransforms"
-  | "getLocalTransformsIds"
-  | "getMaterials"
-  | "getMaterialsIds"
-  | "getMaxLocalId"
-  | "getMetadata"
-  | "getPositions"
-  | "getRelationNames"
-  | "getRelations"
-  | "getRepresentations"
-  | "getRepresentationsIds"
-  | "getRequests"
-  | "getRequestsSince"
-  | "getSamples"
-  | "getSamplesIds"
-  | "getSection"
-  | "getSequenced"
-  | "getSpatialStructure"
-  | "getSubsetBuffer"
-  | "getVisible"
-  | "hasIndexEntry"
-  | "highlight"
-  | "reset"
-  | "resetColor"
-  | "resetHighlight"
-  | "resetOpacity"
-  | "resetVisible"
-  | "save"
-  | "selectRequest"
-  | "setColor"
-  | "setLodMode"
-  | "setOpacity"
-  | "setRequests"
-  | "setVisible"
-  | "toggleVisible"
->;
 
 /**
  * The main class for managing a 3D model loaded from a fragments file. Handles geometry, materials, visibility, highlighting, sections, and more. This class orchestrates multiple specialized managers to handle different aspects of the model like mesh management, item data, raycasting, etc. It maintains the overall state and provides the main interface for interacting with the model. The model data is loaded and processed asynchronously across multiple threads.
