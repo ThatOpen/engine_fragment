@@ -96,7 +96,7 @@ function indexInstances({
  * Decides which geometries a conversion stores: all the ones it reads or, with
  * a resolver from the caller, the ones that one resolves to.
  */
-export class RepresentationResolver implements IRepresentationResolver {
+export class RepresentationResolver {
   private _representations: LoadedRepresentation[] = [];
 
   private _custom?: IRepresentationResolver;
@@ -109,16 +109,6 @@ export class RepresentationResolver implements IRepresentationResolver {
   /** Adds a representation of the file. */
   add(representation: LoadedRepresentation) {
     this._representations.push(representation);
-  }
-
-  /**
-   * Asks the custom resolver what to store for each representation.
-   * @returns an empty map without one, as they are all stored as they are.
-   */
-  async resolve(
-    context: ResolveContext,
-  ): Promise<Map<number, ResolvedRepresentation>> {
-    return this._custom ? this._custom.resolve(context) : new Map();
   }
 
   /**
@@ -142,7 +132,7 @@ export class RepresentationResolver implements IRepresentationResolver {
     });
     let resolved: Map<number, ResolvedRepresentation>;
     try {
-      resolved = await this.resolve(context);
+      resolved = await this._custom.resolve(context);
     } finally {
       close();
     }
