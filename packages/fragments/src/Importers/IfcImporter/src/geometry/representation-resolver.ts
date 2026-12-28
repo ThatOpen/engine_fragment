@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
   ResolveContext,
   ImportedRepresentation,
@@ -38,25 +39,15 @@ interface InstanceIndex {
   slots: Uint32Array;
 }
 
-/** Builds a matrix the way a stored transform is read: Z is X cross Y. */
-function setMatrix(
-  target: THREE.Matrix4,
-  position: number[],
-  directions: number[],
-) {
-  const [px, py, pz] = position;
-  const [xx, xy, xz, yx, yy, yz] = directions;
-  // prettier-ignore
-  return target.set(
-    xx, yx, xy * yz - xz * yy, px,
-    xy, yy, xz * yx - xx * yz, py,
-    xz, yz, xx * yy - xy * yx, pz,
-    0, 0, 0, 1,
-  );
-}
-
 function setLocalMatrix(target: THREE.Matrix4, { data }: IfcLocalTransform) {
-  return setMatrix(target, data.slice(0, 3), data.slice(3));
+  return GeomsFbUtils.matrixFromTransform(
+    {
+      position: data.slice(0, 3),
+      xDirection: data.slice(3, 6),
+      yDirection: data.slice(6, 9),
+    },
+    target,
+  );
 }
 
 /**
@@ -183,10 +174,13 @@ export class RepresentationResolver implements IRepresentationResolver {
         if (newId === undefined) {
           newId = localTransforms.length;
           setLocalMatrix(local, localTransforms[previousId]);
-          const e = local.multiply(replacement.matrix).elements;
+          const { position, xDirection, yDirection } =
+            GeomsFbUtils.transformFromMatrix(
+              local.multiply(replacement.matrix),
+            );
           localTransforms.push({
             id: newId,
-            data: [e[12], e[13], e[14], e[0], e[1], e[2], e[4], e[5], e[6]],
+            data: [...position, ...xDirection, ...yDirection],
           });
           replacement.localTransforms.set(previousId, newId);
         }
@@ -220,8 +214,8 @@ export class RepresentationResolver implements IRepresentationResolver {
     ): Generator<RepresentationInstance> {
       for (let i = starts[order]; i < starts[order + 1]; i++) {
         assertOpen();
-        const { element, position, xDirection, yDirection } =
-          items[itemIndices[i]];
+        const item = items[itemIndices[i]];
+        const { element } = item;
         const { localTransformID } = element.geometries[slots[i]];
         yield {
           elementId: element.id,
@@ -229,7 +223,7 @@ export class RepresentationResolver implements IRepresentationResolver {
           type: element.type,
           getTransform(target) {
             assertOpen();
-            setMatrix(target, position, [...xDirection, ...yDirection]);
+            GeomsFbUtils.matrixFromTransform(item, target);
             setLocalMatrix(local, localTransforms[localTransformID ?? 0]);
             return target.multiply(local);
           },
