@@ -81,9 +81,8 @@ export interface IRepresentationResolver {
    * Called once for each representation left after exact duplicates are
    * removed. Don't modify the geometry, as it is stored if {@link resolve}
    * leaves the representation out.
-   * @remarks If it throws, the remaining representations are still given to it.
-   * The conversion then fails with an `AggregateError` of everything it threw,
-   * without calling {@link resolve}.
+   * @remarks Called once the file's geometry has been read. Anything it throws
+   * fails the conversion, so catch what shouldn't.
    */
   add(representation: ImportedRepresentation): void;
   /**

@@ -1,7 +1,7 @@
 import { readFile } from "fs/promises";
 import * as path from "path";
 import * as THREE from "three";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import {
   IfcImporter,
   type ImportedRepresentation,
@@ -171,5 +171,16 @@ describe("representationResolver", () => {
     // Plate B has the shape of plate A, but stays where it was.
     expect(mergedB.corners).toEqual(plateAInPlaceOfB);
     expect(mergedB.corners).not.toEqual(plainA.corners);
+  }, 60_000);
+
+  test("fails with what the resolver throws", async () => {
+    const error = new Error("add failed");
+    const add = vi.fn(() => {
+      throw error;
+    });
+    const resolve = vi.fn(() => new Map());
+    await expect(convert({ add, resolve })).rejects.toBe(error);
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(resolve).not.toHaveBeenCalled();
   }, 60_000);
 });

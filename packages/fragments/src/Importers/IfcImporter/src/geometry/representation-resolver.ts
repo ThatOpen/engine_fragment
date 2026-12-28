@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { RawTransformData } from "../../../../Utils/edit";
 import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
   ResolveContext,
@@ -39,15 +40,21 @@ interface InstanceIndex {
   slots: Uint32Array;
 }
 
+/** Reused, as there can be close to a million transforms to read. */
+const tempTransform: RawTransformData = {
+  position: [0, 0, 0],
+  xDirection: [1, 0, 0],
+  yDirection: [0, 1, 0],
+};
+
 function setLocalMatrix(target: THREE.Matrix4, { data }: IfcLocalTransform) {
-  return GeomsFbUtils.matrixFromTransform(
-    {
-      position: data.slice(0, 3),
-      xDirection: data.slice(3, 6),
-      yDirection: data.slice(6, 9),
-    },
-    target,
-  );
+  const { position, xDirection, yDirection } = tempTransform;
+  for (let i = 0; i < 3; i++) {
+    position[i] = data[i];
+    xDirection[i] = data[i + 3];
+    yDirection[i] = data[i + 6];
+  }
+  return GeomsFbUtils.matrixFromTransform(tempTransform, target);
 }
 
 /**
@@ -58,9 +65,7 @@ export class RepresentationResolver implements IRepresentationResolver {
   /** The position of each id in the representations. Only filled for a custom resolver. */
   private _repIdToIndex = new Map<number, number>();
 
-  private _representations: StoredGeometry[] = [];
-
-  private _addErrors: unknown[] = [];
+  private _representations: ImportedRepresentation[] = [];
 
   private _custom?: IRepresentationResolver;
 
@@ -70,33 +75,28 @@ export class RepresentationResolver implements IRepresentationResolver {
   }
 
   /**
-   * Adds a representation of the file, and hands it to the custom resolver, if any.
-   * @remarks The reader takes errors thrown here for broken geometry and
-   * carries on, so they are kept for {@link resolve} to throw.
+   * Adds a representation of the file.
+   * @remarks The custom resolver only gets it in {@link resolve}. The reader
+   * calls this, and would take an error of the custom resolver for broken
+   * geometry and carry on.
    */
   add(representation: ImportedRepresentation) {
     this._representations.push(representation);
     if (!this._custom) return;
     this._repIdToIndex.set(representation.id, this._representations.length - 1);
-    try {
-      this._custom.add(representation);
-    } catch (error) {
-      this._addErrors.push(error);
-    }
   }
 
   /**
-   * Asks the custom resolver what to store for each representation.
+   * Hands the representations to the custom resolver, and asks it what to store
+   * for each.
    * @returns an empty map without one, as they are all stored as they are.
    */
   resolve(context: ResolveContext): Map<number, ResolvedRepresentation> {
-    if (this._addErrors.length > 0) {
-      throw new AggregateError(
-        this._addErrors,
-        `Fragments: The representation resolver failed for ${this._addErrors.length} of ${this._repIdToIndex.size} representations`,
-      );
+    if (!this._custom) return new Map();
+    for (const representation of this._representations) {
+      this._custom.add(representation);
     }
-    return this._custom?.resolve(context) ?? new Map();
+    return this._custom.resolve(context);
   }
 
   /**
@@ -109,10 +109,7 @@ export class RepresentationResolver implements IRepresentationResolver {
     items: PlacedElement[],
     localTransforms: IfcLocalTransform[],
   ): StoredGeometry[] {
-    const representations = this._representations;
-    // Lets go of the geometry that gets replaced
-    this._representations = [];
-    if (!this._custom) return representations;
+    if (!this._custom) return this._representations;
 
     const instances = this.createContext(items, localTransforms);
     let resolved: Map<number, ResolvedRepresentation>;
@@ -121,6 +118,9 @@ export class RepresentationResolver implements IRepresentationResolver {
     } finally {
       instances.close();
     }
+    const representations = this._representations;
+    // Lets go of the geometry that gets replaced
+    this._representations = [];
 
     const geometries: StoredGeometry[] = [];
     /**
@@ -177,6 +177,7 @@ export class RepresentationResolver implements IRepresentationResolver {
           const { position, xDirection, yDirection } =
             GeomsFbUtils.transformFromMatrix(
               local.multiply(replacement.matrix),
+              tempTransform,
             );
           localTransforms.push({
             id: newId,
