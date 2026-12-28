@@ -939,7 +939,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * Highlights the specified items.
    * @param localIds - The local IDs of the items to highlight. If undefined, all items will be highlighted.
-   * @param highlightMaterial - The material to use for the highlight, or a highlight {@link getHighlight} returned.
+   * @param highlightMaterial - The material to use for the highlight, or a highlight {@link getItemsHighlight} returned.
    */
   highlight(
     localIds: number[] | undefined,
@@ -1046,8 +1046,19 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * {@link HighlightDefinition}.
    * @param localIds - The local IDs of the items to get the highlight of. If undefined, it will return the highlight of all items.
    */
-  getHighlight(localIds?: number[]) {
+  getItemsHighlight(localIds?: number[]) {
     return this._highlightManager.getHighlight(this, localIds);
+  }
+
+  /**
+   * Gets the highlight of the specified items.
+   * @deprecated Use {@link getItemsHighlight}, which returns the same. The
+   * type of this one is wrong: an item without a highlight has undefined, and
+   * a highlight can lack some properties.
+   * @param localIds - The local IDs of the items to get the highlight of. If undefined, it will return the highlight of all items.
+   */
+  getHighlight(localIds?: number[]) {
+    return this.getItemsHighlight(localIds) as Promise<MaterialDefinition[]>;
   }
 
   /**

@@ -109,12 +109,12 @@ let previousDefinition: FRAGS.HighlightDefinition | null = null;
 
 // Asynchronously retrieves and stores the previous material definition for a given local ID.
 // This function checks if a `localId` is defined. If so, it fetches the material definition
-// associated with the `localId` using the `model.getHighlight` method. The retrieved material
+// associated with the `localId` using the `model.getItemsHighlight` method. The retrieved material
 // definition is then stored in the `previousDefinition` variable. If no material definition
 // is found, `previousDefinition` is set to `null`.
 const storePreviousDefinition = async () => {
   if (!localId) return;
-  const [materialDefinition] = await model.getHighlight([localId]);
+  const [materialDefinition] = await model.getItemsHighlight([localId]);
   previousDefinition = materialDefinition ?? null;
 };
 

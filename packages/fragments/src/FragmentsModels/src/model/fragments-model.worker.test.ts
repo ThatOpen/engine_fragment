@@ -247,8 +247,10 @@ describe("highlights", () => {
 
   afterAll(() => model.resetHighlight());
 
-  test("getHighlight() returns colors as THREE.Color", async () => {
-    const [colored, faded, none] = await model.getHighlight(ids.slice(0, 3));
+  test("getItemsHighlight() returns colors as THREE.Color", async () => {
+    const [colored, faded, none] = await model.getItemsHighlight(
+      ids.slice(0, 3),
+    );
 
     expect(colored!.color).toBeInstanceOf(THREE.Color);
     expect(colored!.color!.getHex()).toBe(0x808080);
@@ -256,6 +258,12 @@ describe("highlights", () => {
     expect(faded).toMatchObject({ opacity: 0.5 });
     expect(faded!.color).toBeUndefined();
     expect(none).toBeUndefined();
+  });
+
+  test("the deprecated getHighlight() returns the same, typed as before", async () => {
+    const highlights: MaterialDefinition[] = await model.getHighlight(ids);
+
+    expect(highlights).toStrictEqual(await model.getItemsHighlight(ids));
   });
 
   /**
@@ -271,7 +279,7 @@ describe("highlights", () => {
     ["children", (localIds) => model.getItemsChildren(localIds)],
     ["data", (localIds) => model.getItemsData(localIds)],
     ["geometry", (localIds) => model.getItemsGeometry(localIds)],
-    ["highlight", (localIds) => model.getHighlight(localIds)],
+    ["highlight", (localIds) => model.getItemsHighlight(localIds)],
     ["mergedBoxes", (localIds) => model.getMergedBox(localIds)],
   ];
 

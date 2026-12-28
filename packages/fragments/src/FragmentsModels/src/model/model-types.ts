@@ -160,7 +160,7 @@ export type MaterialDefinition = {
 };
 
 /**
- * An item's highlight, see {@link FragmentsModel.getHighlight}. A highlight
+ * An item's highlight, see {@link FragmentsModel.getItemsHighlight}. A highlight
  * that preserves the item's original material, like the ones
  * {@link FragmentsModel.setColor} and {@link FragmentsModel.setOpacity} make,
  * only holds the properties it changes.
