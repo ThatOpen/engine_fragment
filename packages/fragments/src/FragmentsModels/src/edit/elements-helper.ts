@@ -52,20 +52,27 @@ export type QueuedRequests = {
   nextTempId?: number;
 };
 
+/**
+ * What requests are queued by: the model's uid, or its modelId while no such
+ * model is loaded.
+ */
+type QueueKey = ModelUid | string;
+
 export class ElementsHelper {
   // Queued requests of each model, by the model's uid. They are dropped when
   // it is disposed, so a model loaded later under the same modelId starts
-  // with none.
-  private readonly _nextTempIds = new Map<ModelUid, number>();
+  // with none. Those queued before the model is loaded wait under its
+  // modelId, see track().
+  private readonly _nextTempIds = new Map<QueueKey, number>();
 
-  private readonly _requests = new Map<ModelUid, ModelRequests>();
+  private readonly _requests = new Map<QueueKey, ModelRequests>();
 
   private _fragments: FragmentsModels;
 
   // Indexes are name-keyed, not localId-keyed, so they don't fit cleanly
   // into the create/update/remove maps above. They get their own queue,
   // appended to the request list at applyChanges time.
-  private readonly _indexRequests = new Map<ModelUid, ET.IndexRequest[]>();
+  private readonly _indexRequests = new Map<QueueKey, ET.IndexRequest[]>();
 
   // Models whose queued requests are dropped once they are disposed.
   private readonly _tracked = new Set<ModelUid>();
@@ -76,7 +83,7 @@ export class ElementsHelper {
 
   getRequests(modelId: string) {
     const model = this._fragments.models.list.get(modelId);
-    return model ? this.takeRequests(this.track(model)) : null;
+    return this.takeRequests(model ? this.track(model) : modelId);
   }
 
   /**
@@ -84,30 +91,36 @@ export class ElementsHelper {
    * (see EditHelper.save()). Disposing the model would drop them.
    */
   takeQueued(model: FragmentsModel): QueuedRequests {
-    const uid = model._uid;
+    return this.takeQueue(this.track(model));
+  }
+
+  private takeQueue(key: QueueKey): QueuedRequests {
     const queued = {
-      requests: this._requests.get(uid),
-      indexRequests: this._indexRequests.get(uid),
-      nextTempId: this._nextTempIds.get(uid),
+      requests: this._requests.get(key),
+      indexRequests: this._indexRequests.get(key),
+      nextTempId: this._nextTempIds.get(key),
     };
-    this._requests.delete(uid);
-    this._indexRequests.delete(uid);
-    this._nextTempIds.delete(uid);
+    this._requests.delete(key);
+    this._indexRequests.delete(key);
+    this._nextTempIds.delete(key);
     return queued;
   }
 
   /** Queues the requests taken from the model `model` replaces. */
   queue(model: FragmentsModel, queued: QueuedRequests) {
-    const uid = this.track(model);
+    this.setQueue(this.track(model), queued);
+  }
+
+  private setQueue(uid: ModelUid, queued: QueuedRequests) {
     const { requests, indexRequests, nextTempId } = queued;
     if (requests) this._requests.set(uid, requests);
     if (indexRequests) this._indexRequests.set(uid, indexRequests);
     if (nextTempId !== undefined) this._nextTempIds.set(uid, nextTempId);
   }
 
-  private takeRequests(uid: ModelUid) {
-    const modelRequests = this.getModelRequests(uid);
-    this._requests.set(uid, this.newRequests());
+  private takeRequests(key: QueueKey) {
+    const modelRequests = this.getModelRequests(key);
+    this._requests.set(key, this.newRequests());
 
     const {
       create,
@@ -123,8 +136,8 @@ export class ElementsHelper {
     const relUpdateRequests = Object.values(relUpdate);
     const relRemoveRequests = Object.values(relRemove);
 
-    const indexRequests = this._indexRequests.get(uid) ?? [];
-    this._indexRequests.set(uid, []);
+    const indexRequests = this._indexRequests.get(key) ?? [];
+    this._indexRequests.set(key, []);
 
     const requests = [
       ...removeRequests,
@@ -176,18 +189,18 @@ export class ElementsHelper {
   }
 
   private queueIndexRequest(modelId: string, request: ET.IndexRequest) {
-    const uid = this.uidOf(modelId);
-    let requests = this._indexRequests.get(uid);
+    const key = this.keyOf(modelId);
+    let requests = this._indexRequests.get(key);
     if (!requests) {
       requests = [];
-      this._indexRequests.set(uid, requests);
+      this._indexRequests.set(key, requests);
     }
     requests.push(request);
   }
 
   createMaterial(modelId: string, material: THREE.MeshLambertMaterial) {
-    const uid = this.uidOf(modelId);
-    const tempId = this.getNextTempId(uid);
+    const key = this.keyOf(modelId);
+    const tempId = this.getNextTempId(key);
     const data: RawMaterial = {
       r: material.color.r * 255,
       g: material.color.g * 255,
@@ -196,7 +209,7 @@ export class ElementsHelper {
       renderedFaces: material.side === THREE.DoubleSide ? 1 : 0,
       stroke: 0,
     };
-    this.addRequest(uid, tempId, "create", {
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_MATERIAL,
       tempId,
       data,
@@ -205,10 +218,10 @@ export class ElementsHelper {
   }
 
   createLocalTransform(modelId: string, transform: THREE.Matrix4) {
-    const uid = this.uidOf(modelId);
-    const tempId = this.getNextTempId(uid);
+    const key = this.keyOf(modelId);
+    const tempId = this.getNextTempId(key);
     const data = GeomsFbUtils.transformFromMatrix(transform);
-    this.addRequest(uid, tempId, "create", {
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_LOCAL_TRANSFORM,
       tempId,
       data,
@@ -217,10 +230,10 @@ export class ElementsHelper {
   }
 
   createShell(modelId: string, geometry: THREE.BufferGeometry) {
-    const uid = this.uidOf(modelId);
-    const tempId = this.getNextTempId(uid);
+    const key = this.keyOf(modelId);
+    const tempId = this.getNextTempId(key);
     const shell = GeomsFbUtils.representationFromGeometry(geometry);
-    this.addRequest(uid, tempId, "create", {
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_REPRESENTATION,
       tempId,
       data: shell,
@@ -229,11 +242,11 @@ export class ElementsHelper {
   }
 
   createCircleExtrusion(modelId: string, data: ET.RawCircleExtrusion) {
-    const uid = this.uidOf(modelId);
+    const key = this.keyOf(modelId);
     const bbox = GeomsFbUtils.bboxFromCircleExtrusion(data);
 
-    const tempId = this.getNextTempId(uid);
-    this.addRequest(uid, tempId, "create", {
+    const tempId = this.getNextTempId(key);
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_REPRESENTATION,
       tempId,
       data: {
@@ -250,10 +263,10 @@ export class ElementsHelper {
     transform: THREE.Matrix4,
     itemId: number | string,
   ) {
-    const uid = this.uidOf(modelId);
-    const tempId = this.getNextTempId(uid);
+    const key = this.keyOf(modelId);
+    const tempId = this.getNextTempId(key);
     const data = GeomsFbUtils.transformFromMatrix(transform);
-    this.addRequest(uid, tempId, "create", {
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_GLOBAL_TRANSFORM,
       tempId,
       data: {
@@ -274,9 +287,9 @@ export class ElementsHelper {
     },
   ) {
     const { localTransform, representation, material, globalTransform } = data;
-    const uid = this.uidOf(modelId);
-    const tempId = this.getNextTempId(uid);
-    this.addRequest(uid, tempId, "create", {
+    const key = this.keyOf(modelId);
+    const tempId = this.getNextTempId(key);
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_SAMPLE,
       tempId,
       data: {
@@ -290,9 +303,9 @@ export class ElementsHelper {
   }
 
   createItem(modelId: string, item: RawItemData) {
-    const uid = this.uidOf(modelId);
-    const tempId = this.getNextTempId(uid);
-    this.addRequest(uid, tempId, "create", {
+    const key = this.keyOf(modelId);
+    const tempId = this.getNextTempId(key);
+    this.addRequest(key, tempId, "create", {
       type: EditRequestType.CREATE_ITEM,
       tempId,
       data: item,
@@ -309,7 +322,7 @@ export class ElementsHelper {
     const localId = localIdAttr.value;
     const data = EditUtils.itemDataToRawItemData(item);
 
-    this.addRequest(this.uidOf(modelId), localIdAttr.value, "update", {
+    this.addRequest(this.keyOf(modelId), localIdAttr.value, "update", {
       type: EditRequestType.UPDATE_ITEM,
       localId,
       data,
@@ -482,7 +495,7 @@ export class ElementsHelper {
   }
 
   delete(modelId: string, elements: Element[]) {
-    const uid = this.uidOf(modelId);
+    const key = this.keyOf(modelId);
     for (const element of elements) {
       element.delete();
       const currentRequests = element.getRequests();
@@ -491,7 +504,7 @@ export class ElementsHelper {
           if (isIndexRequest(request)) continue;
           const id = request.localId as number;
           if (id) {
-            this.addRequest(uid, id, "remove", request);
+            this.addRequest(key, id, "remove", request);
           }
         }
       }
@@ -650,14 +663,23 @@ export class ElementsHelper {
     return model;
   }
 
-  private uidOf(modelId: string) {
-    return this.modelOf(modelId)._uid;
+  // What to queue requests for `modelId` by. Apps rely on queuing them before
+  // the model is loaded, so that only warns.
+  private keyOf(modelId: string): QueueKey {
+    const model = this._fragments.models.list.get(modelId);
+    if (model) return this.track(model);
+    console.warn(
+      `Fragments: model "${modelId}" is not loaded. Queuing element requests before the model is loaded is deprecated: load it first.`,
+    );
+    return modelId;
   }
 
   private track(model: FragmentsModel) {
     const uid = model._uid;
     if (!this._tracked.has(uid)) {
       this._tracked.add(uid);
+      // Requests queued before it was loaded are its own from now on.
+      this.setQueue(uid, this.takeQueue(model.modelId));
       model._disposedSignal.addEventListener(
         "abort",
         () => {
@@ -672,19 +694,19 @@ export class ElementsHelper {
     return uid;
   }
 
-  private getNextTempId(uid: ModelUid) {
-    const tempId = this._nextTempIds.get(uid) ?? 0;
-    this._nextTempIds.set(uid, tempId + 1);
+  private getNextTempId(key: QueueKey) {
+    const tempId = this._nextTempIds.get(key) ?? 0;
+    this._nextTempIds.set(key, tempId + 1);
     return tempId.toString();
   }
 
   private addRelationRequest(
-    uid: ModelUid,
+    key: QueueKey,
     localId: number | string,
     type: "create" | "update" | "remove",
     request: EditRequest,
   ) {
-    const modelRequests = this.getModelRequests(uid);
+    const modelRequests = this.getModelRequests(key);
     const relRequests = modelRequests.relations;
     const currentRequests = relRequests[type];
     const id = localId as keyof typeof currentRequests;
@@ -692,28 +714,28 @@ export class ElementsHelper {
   }
 
   private addRequest(
-    uid: ModelUid,
+    key: QueueKey,
     localId: number | string,
     type: "create" | "update" | "remove",
     request: EditRequest,
   ) {
-    const modelRequests = this.getModelRequests(uid);
+    const modelRequests = this.getModelRequests(key);
     const currentRequests = modelRequests[type];
     const id = localId as keyof typeof currentRequests;
     currentRequests[id] = request;
   }
 
-  private getModelRequests(uid: ModelUid) {
-    let requests = this._requests.get(uid);
+  private getModelRequests(key: QueueKey) {
+    let requests = this._requests.get(key);
     if (!requests) {
       requests = this.newRequests();
-      this._requests.set(uid, requests);
+      this._requests.set(key, requests);
     }
     return requests;
   }
 
-  private isBeingCreated(uid: ModelUid, localId: number | string) {
-    const requests = this._requests.get(uid);
+  private isBeingCreated(key: QueueKey, localId: number | string) {
+    const requests = this._requests.get(key);
     if (!requests) {
       return false;
     }

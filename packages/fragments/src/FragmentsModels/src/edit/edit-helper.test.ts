@@ -249,8 +249,34 @@ test("save carries the element requests not applied yet over to the reloaded mod
   ]);
 });
 
-test("element requests can't be queued for a model that isn't loaded", () => {
-  expect(() =>
-    fragments.editor.createMaterial("m", new THREE.MeshLambertMaterial()),
-  ).toThrow("Model m not found");
+test("element requests queued before the model is loaded go to it, with a warning", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const material = new THREE.MeshLambertMaterial();
+  const early = fragments.editor.createMaterial("m", material);
+  fragments.editor.createIndex("m", { name: "index" } as any);
+  expect(warn).toHaveBeenCalledWith(
+    expect.stringContaining('model "m" is not loaded'),
+  );
+  warn.mockClear();
+
+  await load();
+  const late = fragments.editor.createMaterial("m", material);
+  await fragments.editor.applyChanges("m");
+
+  expect(warn).not.toHaveBeenCalled();
+  expect(late).not.toBe(early);
+  const [requests] = vi.mocked(FragmentsModel.prototype._edit).mock.lastCall!;
+  expect(requests).toHaveLength(3);
+  // They were its own, so nothing is left for a later model.
+  fragments.disposeModel("m");
+  await load();
+  expect(fragments.editor.clearElementsRequests("m")).toBeNull();
+});
+
+test("element requests queued for a model that isn't loaded can be cleared", () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  fragments.editor.createMaterial("m", new THREE.MeshLambertMaterial());
+
+  expect(fragments.editor.clearElementsRequests("m")).toHaveLength(1);
+  expect(fragments.editor.clearElementsRequests("m")).toBeNull();
 });
