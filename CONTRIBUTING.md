@@ -68,7 +68,7 @@ A model has two identities, each with one job:
 | Identity | What it is | Used by |
 |---|---|---|
 | **`modelId`** | The consumer's name for the model. Unique among live models, but reusable: dispose a model and another can be loaded under the same `modelId`. | The public API: `load({ modelId })`, `models.list`, `disposeModel()`, `abort()`, the `Editor` |
-| **uid** (`ModelUid`, `model._uid`) | An internal key from a counter in `FragmentsModels`, assigned when the model is created (`_createModel()`). Never reused. | Everything internal: messages between threads, worker assignment, the tile queue, materials, the worker's mesh cache, progress callbacks, editor state |
+| **uid** (`ModelUid`, `model._uid`) | An internal key from a counter in `MeshManager` (`_newUid()`), assigned when the model is created (`_createModel()`). Never reused. | Everything internal: messages between threads, worker assignment, the tile queue, materials, the worker's mesh cache, progress callbacks, editor state |
 
 **Why:** loads, disposals and worker round trips are async, so work for a model can still be in flight after the model is gone: a worker reply, a queued tile, a material transfer, a load or an edit resuming after an `await`. Keyed by `modelId`, that work lands on whichever model holds the name by then. Keyed by uid, it finds no model and is dropped.
 
