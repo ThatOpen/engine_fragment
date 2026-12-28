@@ -6,6 +6,7 @@ import {
   IfcImporter,
   type ImportedRepresentation,
   type IRepresentationResolver,
+  type ResolveContext,
 } from "..";
 import { SingleThreadedFragmentsModel } from "../../../FragmentsModels";
 import type { ShellData } from "../../../Utils";
@@ -86,24 +87,26 @@ describe("representationResolver", () => {
   }, 60_000);
 
   test("stores the representations that resolve leaves out as they are", async () => {
-    let count = 0;
-    const unchanged = await convert({
-      add: () => count++,
-      resolve: () => new Map(),
-    });
-    expect(count).toBe(2);
+    const resolve = vi.fn(async (_: ResolveContext) => new Map());
+    const unchanged = await convert({ resolve });
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(resolve.mock.calls[0][0].representations).toHaveLength(2);
     expect(Buffer.from(unchanged).equals(Buffer.from(plain))).toBe(true);
   }, 60_000);
 
   test("gives resolve the instances of each representation", async () => {
     const [plainA, plainB] = readPlates("instances", plain);
-    const reps: ImportedRepresentation[] = [];
+    let reps: readonly ImportedRepresentation[] = [];
     let found: { guid: string; corners: string[] }[][] = [];
     await convert({
-      add: (rep) => reps.push(rep),
-      resolve: ({ instancesOf }) => {
+      resolve: async ({ representations }) => {
+        // The instances stay readable while it waits
+        await new Promise((done) => {
+          setTimeout(done);
+        });
+        reps = representations;
         found = reps.map((rep) =>
-          Array.from(instancesOf(rep.id), (instance) => ({
+          Array.from(rep.instances, (instance) => ({
             guid: instance.guid,
             corners: placedCorners(
               rep,
@@ -122,6 +125,7 @@ describe("representationResolver", () => {
       [{ guid: GUID_A, corners: plainA.corners }],
       [{ guid: GUID_B, corners: plainB.corners }],
     ]);
+    expect(() => Array.from(reps[0].instances)).toThrow("during resolve()");
   }, 60_000);
 
   test("stores representations that resolve to the same geometry once", async () => {
@@ -135,13 +139,11 @@ describe("representationResolver", () => {
       new THREE.Vector3(0, 0, 1),
       Math.PI / 2,
     );
-    const reps: ImportedRepresentation[] = [];
     let plateAInPlaceOfB: string[] = [];
     const merged = await convert({
-      add: (rep) => reps.push(rep),
-      resolve: ({ instancesOf }) => {
-        const [repA, repB] = reps;
-        const [instanceB] = instancesOf(repB.id);
+      resolve: async ({ representations }) => {
+        const [repA, repB] = representations;
+        const [instanceB] = repB.instances;
         plateAInPlaceOfB = placedCorners(
           repA,
           instanceB.getTransform(new THREE.Matrix4()),
@@ -161,7 +163,7 @@ describe("representationResolver", () => {
           bbox: new THREE.Box3().setFromPoints(points),
         };
         const resolved = { geometry, transform: { position, rotation } };
-        return new Map(reps.map(({ id }) => [id, resolved]));
+        return new Map(representations.map(({ id }) => [id, resolved]));
       },
     });
 
@@ -174,13 +176,8 @@ describe("representationResolver", () => {
   }, 60_000);
 
   test("fails with what the resolver throws", async () => {
-    const error = new Error("add failed");
-    const add = vi.fn(() => {
-      throw error;
-    });
-    const resolve = vi.fn(() => new Map());
-    await expect(convert({ add, resolve })).rejects.toBe(error);
-    expect(add).toHaveBeenCalledTimes(1);
-    expect(resolve).not.toHaveBeenCalled();
+    const error = new Error("resolve failed");
+    const resolve = () => Promise.reject(error);
+    await expect(convert({ resolve })).rejects.toBe(error);
   }, 60_000);
 });

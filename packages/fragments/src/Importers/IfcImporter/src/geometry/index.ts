@@ -114,7 +114,7 @@ export class IfcGeometryProcessor {
 
     let geometries: StoredGeometry[];
     try {
-      geometries = resolver.buildGeometries(items, localTransforms);
+      geometries = await resolver.buildGeometries(items, localTransforms);
     } catch (error) {
       reader.takeIfcAPI()?.Dispose();
       throw error;

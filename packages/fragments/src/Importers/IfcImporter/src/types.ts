@@ -14,19 +14,6 @@ export interface ProgressData {
   entitiesProcessed?: number;
 }
 
-/** A unique representation of the file, as given to {@link IRepresentationResolver.add}. */
-export interface ImportedRepresentation {
-  /** Unique within one conversion only. */
-  id: number;
-  geometry: GeometryData;
-  /**
-   * Area (m²) and volume (m³) of the mesh. Unlike the bounding box, they don't
-   * change when the geometry is rotated. Only set for shells read from element
-   * meshes, so not for swept disks (rebars) or space boundaries.
-   */
-  metrics?: { area: number; volume: number };
-}
-
 /** One placement of a representation in the model, by an element. */
 export interface RepresentationInstance {
   elementId: number;
@@ -42,14 +29,30 @@ export interface RepresentationInstance {
   getTransform(target: THREE.Matrix4): THREE.Matrix4;
 }
 
-/** What {@link IRepresentationResolver.resolve} can read. Only valid during that call. */
-export interface ResolveContext {
+/** A unique representation of the file, left after exact duplicates are removed. */
+export interface ImportedRepresentation {
+  /** Unique within one conversion only. */
+  id: number;
+  /** Don't modify it, as it is stored if the representation is left out of the result. */
+  geometry: GeometryData;
   /**
-   * Every instance of a representation in the output model. An element that has
-   * several is returned several times.
-   * @param representationId The {@link ImportedRepresentation.id}.
+   * Area (m²) and volume (m³) of the mesh. Unlike the bounding box, they don't
+   * change when the geometry is rotated. Only set for shells read from element
+   * meshes, so not for swept disks (rebars) or space boundaries.
    */
-  instancesOf(representationId: number): Iterable<RepresentationInstance>;
+  metrics?: { area: number; volume: number };
+  /**
+   * Every instance in the output model. An element that has several is
+   * returned several times. Can only be read until
+   * {@link IRepresentationResolver.resolve} is done.
+   */
+  instances: Iterable<RepresentationInstance>;
+}
+
+/** What {@link IRepresentationResolver.resolve} decides on. */
+export interface ResolveContext {
+  /** The representations of the output model. */
+  representations: readonly ImportedRepresentation[];
 }
 
 /** The geometry stored in place of an {@link ImportedRepresentation}. */
@@ -74,23 +77,17 @@ export interface ResolvedRepresentation {
 /**
  * Lets the caller decide which representations are the same design, so they
  * are stored once.
- * @remarks Use a new object for each conversion, unless it resets its own state.
  */
 export interface IRepresentationResolver {
   /**
-   * Called once for each representation left after exact duplicates are
-   * removed. Don't modify the geometry, as it is stored if {@link resolve}
-   * leaves the representation out.
-   * @remarks Called once the file's geometry has been read. Anything it throws
-   * fails the conversion, so catch what shouldn't.
-   */
-  add(representation: ImportedRepresentation): void;
-  /**
-   * Called once, after the last {@link add}.
+   * Called once for each output model, when its geometry has been read.
+   * Anything it throws fails the conversion.
    * @returns what to store for each representation, by
    * {@link ImportedRepresentation.id}. Those left out are stored as they are.
    */
-  resolve(context: ResolveContext): Map<number, ResolvedRepresentation>;
+  resolve(
+    context: ResolveContext,
+  ): Promise<Map<number, ResolvedRepresentation>>;
 }
 
 export interface ProcessData {

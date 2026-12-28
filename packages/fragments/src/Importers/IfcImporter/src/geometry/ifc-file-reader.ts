@@ -27,6 +27,9 @@ export type CircleExtrusionData = {
 
 export type GeometryData = ShellData | CircleExtrusionData;
 
+/** A representation as it is read, when its instances aren't known yet. */
+export type LoadedRepresentation = Omit<ImportedRepresentation, "instances">;
+
 export type IfcLocalTransform = {
   id: number;
   data: number[]; // [px, py, pz, dxx, dxy, dxz, dyx, dyy, dyz]
@@ -162,7 +165,7 @@ export class IfcFileReader {
     yDirection: number[];
   }) => void = () => {};
 
-  onGeometryLoaded: (data: ImportedRepresentation) => void = () => {};
+  onGeometryLoaded: (data: LoadedRepresentation) => void = () => {};
 
   onLocalTransformLoaded: (localTransform: IfcLocalTransform) => void =
     () => {};

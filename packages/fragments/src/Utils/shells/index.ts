@@ -157,9 +157,17 @@ export class GeomsFbUtils {
     transform: RawTransformData,
     target = new THREE.Matrix4(),
   ) {
-    const [px, py, pz] = transform.position;
-    const [xx, xy, xz] = transform.xDirection;
-    const [yx, yy, yz] = transform.yDirection;
+    const { position, xDirection, yDirection } = transform;
+    // Read by index, as destructuring the arrays allocates in a hot loop
+    const px = position[0];
+    const py = position[1];
+    const pz = position[2];
+    const xx = xDirection[0];
+    const xy = xDirection[1];
+    const xz = xDirection[2];
+    const yx = yDirection[0];
+    const yy = yDirection[1];
+    const yz = yDirection[2];
     const zx = xy * yz - xz * yy;
     const zy = xz * yx - xx * yz;
     const zz = xx * yy - xy * yx;
