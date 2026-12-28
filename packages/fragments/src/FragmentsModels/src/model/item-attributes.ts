@@ -109,13 +109,20 @@ export class ItemAttributes extends Map<string, AttributeData> {
   /**
    * Sets the type of an attribute in the map.
    * @param key - The key of the attribute to set.
-   * @param type - The type of the attribute to set.
+   * @param type - The type name of the attribute to set, e.g. `"IFCLABEL"`.
    * @returns The updated map.
    */
-  setType(key: string, type: string) {
+  setType(key: string, type: string): this;
+  /**
+   * @deprecated Types are names, e.g. `"IFCLABEL"`: pass a string. A number
+   * is stored as it is.
+   */
+  setType(key: string, type: number): this;
+  setType(key: string, type: string | number) {
     const value = this.getValue(key);
     if (!value) return this;
-    return this.set(key, { value, type });
+    // AttributeData types only names, which is what the worker sends.
+    return this.set(key, { value, type: type as string });
   }
 
   /**

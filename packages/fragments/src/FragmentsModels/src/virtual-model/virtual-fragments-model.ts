@@ -256,7 +256,7 @@ export class VirtualFragmentsModel {
     return this.properties.getCategories();
   }
 
-  getMetadata(): Record<string, any> {
+  getMetadata(): Record<string, any> | null {
     // If there are any changes to the metadata, return the changed metadata
     const found = EditUtils.applyChangesToSpecialData(
       this.requests,

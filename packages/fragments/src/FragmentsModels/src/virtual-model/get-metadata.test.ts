@@ -15,11 +15,11 @@ function loadModel() {
   return new VirtualFragmentsModel("1", data as any, undefined as any);
 }
 
-test("a model saved without metadata has empty metadata and no CRS", () => {
+test("a model saved without metadata has null metadata and no CRS", () => {
   const model = loadModel();
   vi.spyOn(model.data, "metadata").mockReturnValue(null);
 
-  expect(model.getMetadata()).toEqual({});
+  expect(model.getMetadata()).toBeNull();
   expect(model.getCRS()).toBeNull();
 });
 

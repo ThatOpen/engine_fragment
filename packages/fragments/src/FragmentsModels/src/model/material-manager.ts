@@ -100,6 +100,23 @@ export class MaterialManager {
     return { ...definition, color: new THREE.Color(r, g, b) };
   }
 
+  /**
+   * Rebuilds the colors of the definitions in place. A color without
+   * `isColor` is read as sRGB, one copied from a THREE.Color as linear.
+   * @deprecated Use {@link MaterialManager.restoreColor} instead, which
+   * returns a new definition.
+   */
+  static resetColors(definitions: MaterialDefinition[]) {
+    for (const definition of definitions) {
+      if (!definition?.color) continue;
+      const { color } = definition;
+      if (color instanceof THREE.Color) continue;
+      const { color: restored } = MaterialManager.restoreColor(definition);
+      const { isColor } = color as Cloned<THREE.Color>;
+      definition.color = isColor ? restored : restored.convertSRGBToLinear();
+    }
+  }
+
   /** Whether SHELL / LOD materials are currently emitting capture attachments. */
   get captureEmission() {
     return this._captureEmission;

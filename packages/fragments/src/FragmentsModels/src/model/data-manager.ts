@@ -175,7 +175,8 @@ export class DataManager {
   async getMetadata<T extends Record<string, any> = Record<string, any>>(
     model: FragmentsModel,
   ) {
-    // T is the caller's word for the shape of the metadata.
+    // T is the caller's word for the shape of the metadata. It leaves out the
+    // null of a model saved without any, to not break the callers' types.
     return model._invoke("getMetadata", []) as Promise<T>;
   }
 

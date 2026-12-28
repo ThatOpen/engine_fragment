@@ -196,19 +196,17 @@ export class VirtualPropertiesController {
     return this._model.maxLocalId();
   }
 
-  getMetadata(): Record<string, any> {
+  getMetadata(): Record<string, any> | null {
     const metadata = this._model.metadata();
-    // A model saved without metadata has none, rather than no object: the
-    // main thread's getMetadata() promises one.
     if (!metadata) {
-      return {};
+      return null;
     }
     return JSON.parse(metadata);
   }
 
   getCRS(): CRSData | null {
     const metadata = this.getMetadata();
-    if (!metadata.crs) {
+    if (!metadata || !metadata.crs) {
       return null;
     }
     return metadata.crs as CRSData;
