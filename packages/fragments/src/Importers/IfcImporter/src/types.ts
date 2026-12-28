@@ -30,17 +30,27 @@ export interface RepresentationInstance {
 }
 
 /** A unique representation of the file, left after exact duplicates are removed. */
-export interface LoadedRepresentation {
+export interface BaseRepresentation {
   /** Unique within one conversion only. */
   id: number;
-  /** Don't modify it, as it is stored if the representation is left out of the result. */
-  geometry: GeometryData;
   /**
    * Area (m²) and volume (m³) of the mesh. Unlike the bounding box, they don't
    * change when the geometry is rotated. Only set for shells read from element
    * meshes, so not for swept disks (rebars) or space boundaries.
    */
   metrics?: { area: number; volume: number };
+}
+
+/** A representation whose geometry could be read. */
+export interface LoadedRepresentation extends BaseRepresentation {
+  /** Don't modify it, as it is stored if the representation is left out of the result. */
+  geometry: GeometryData;
+}
+
+/** A representation whose geometry could not be read. */
+export interface LoadFailure extends BaseRepresentation {
+  /** What was thrown. */
+  error: unknown;
 }
 
 /** A {@link LoadedRepresentation} with its instances, known once all the geometry has been read. */
@@ -53,11 +63,10 @@ export interface ImportedRepresentation extends LoadedRepresentation {
   instances: Iterable<RepresentationInstance>;
 }
 
-/** A representation whose geometry could not be read. */
-export interface FailedRepresentation
-  extends Omit<ImportedRepresentation, "geometry"> {
-  /** What was thrown. */
-  error: unknown;
+/** A {@link LoadFailure} with its instances, known once all the geometry has been read. */
+export interface FailedRepresentation extends LoadFailure {
+  /** The same as {@link ImportedRepresentation.instances}. */
+  instances: Iterable<RepresentationInstance>;
 }
 
 /** What {@link IRepresentationResolver.resolve} decides on. */

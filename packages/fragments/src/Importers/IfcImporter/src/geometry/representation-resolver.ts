@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
-  FailedRepresentation,
   ResolveContext,
   IRepresentationResolver,
   LoadedRepresentation,
+  LoadFailure,
   RepresentationInstance,
   ResolvedRepresentation,
 } from "../types";
@@ -43,7 +43,7 @@ interface InstanceIndex {
 /** What the instances are read from. */
 interface ContextSource {
   representations: LoadedRepresentation[];
-  failed: Omit<FailedRepresentation, "instances">[];
+  failed: LoadFailure[];
   items: PlacedElement[];
   localTransforms: IfcLocalTransform[];
 }
@@ -108,7 +108,7 @@ function removeInstances(items: PlacedElement[], ids: Set<number>) {
 export class RepresentationResolver {
   private _representations: LoadedRepresentation[] = [];
 
-  private _failed: Omit<FailedRepresentation, "instances">[] = [];
+  private _failed: LoadFailure[] = [];
 
   private _custom?: IRepresentationResolver;
 
@@ -126,7 +126,7 @@ export class RepresentationResolver {
    * Adds a representation whose geometry could not be read, for the custom
    * resolver to replace.
    */
-  addFailed(representation: Omit<FailedRepresentation, "instances">) {
+  addFailed(representation: LoadFailure) {
     this._failed.push(representation);
   }
 

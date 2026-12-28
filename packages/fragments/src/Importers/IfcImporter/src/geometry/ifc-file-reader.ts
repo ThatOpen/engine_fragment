@@ -7,11 +7,7 @@ import * as TFB from "../../../../Schema";
 import { CivilReader } from "./ifc/civil-reader";
 import { AlignmentData, GridData } from "../../../../FragmentsModels";
 import { IfcImporter } from "../..";
-import {
-  FailedRepresentation,
-  LoadedRepresentation,
-  ProcessData,
-} from "../types";
+import { LoadedRepresentation, LoadFailure, ProcessData } from "../types";
 import { GridReader, GridReadError } from "./grid-reader";
 import { SpaceBoundaryReader } from "./space-boundary-reader";
 import { Hasher } from "./geometry-hash";
@@ -172,9 +168,7 @@ export class IfcFileReader {
    * Takes the geometries that can't be read. Elements then keep their instances
    * of them. When it isn't set, they are logged and removed from the elements.
    */
-  onGeometryFailed:
-    | ((data: Omit<FailedRepresentation, "instances">) => void)
-    | null = null;
+  onGeometryFailed: ((data: LoadFailure) => void) | null = null;
 
   onLocalTransformLoaded: (localTransform: IfcLocalTransform) => void =
     () => {};
