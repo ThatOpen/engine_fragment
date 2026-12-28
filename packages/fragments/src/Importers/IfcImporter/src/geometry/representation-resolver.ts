@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import type { RawTransformData } from "../../../../Utils/edit";
 import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
   ResolveContext,
@@ -47,21 +46,15 @@ interface ContextSource {
   localTransforms: IfcLocalTransform[];
 }
 
-/** Reused, as there can be close to a million transforms to read. */
-const tempTransform: RawTransformData = {
-  position: [0, 0, 0],
-  xDirection: [1, 0, 0],
-  yDirection: [0, 1, 0],
-};
-
 function setLocalMatrix(target: THREE.Matrix4, { data }: IfcLocalTransform) {
-  const { position, xDirection, yDirection } = tempTransform;
-  for (let i = 0; i < 3; i++) {
-    position[i] = data[i];
-    xDirection[i] = data[i + 3];
-    yDirection[i] = data[i + 6];
-  }
-  return GeomsFbUtils.matrixFromTransform(tempTransform, target);
+  return GeomsFbUtils.matrixFromTransform(
+    {
+      position: data.slice(0, 3),
+      xDirection: data.slice(3, 6),
+      yDirection: data.slice(6, 9),
+    },
+    target,
+  );
 }
 
 function indexInstances({
@@ -193,7 +186,6 @@ export class RepresentationResolver {
           const { position, xDirection, yDirection } =
             GeomsFbUtils.transformFromMatrix(
               local.multiply(replacement.matrix),
-              tempTransform,
             );
           localTransforms.push({
             id: newId,
