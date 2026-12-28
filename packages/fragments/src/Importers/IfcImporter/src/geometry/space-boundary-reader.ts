@@ -7,14 +7,13 @@ import {
   IfcGeometryInstance,
 } from "./ifc-file-reader";
 import { IfcImporter } from "../..";
-import { GeometryError } from "../types";
 
 export class SpaceBoundaryReader {
   read(
     webIfc: WEBIFC.IfcAPI,
     serializer: IfcImporter,
     onGeometryLoaded: (data: { id: number; geometry: GeometryData }) => void,
-    onGeometryError: (error: GeometryError) => void,
+    onGeometryFailed: ((data: { id: number; error: unknown }) => void) | null,
     onElementLoaded: (data: {
       element: IfcElement;
       position: number[];
@@ -98,30 +97,27 @@ export class SpaceBoundaryReader {
 
         const { position, normals, index } = buffers;
 
-        let geomData;
+        let geometryId: number;
         try {
-          geomData = GeomsFbUtils.getShellData({
+          const geometry = GeomsFbUtils.getShellData({
             position,
             normals,
             index,
             raw: false,
             settings: serializer.geometryProcessSettings,
           });
+          geometryId = getNextId();
+          onGeometryLoaded({ id: geometryId, geometry });
         } catch (error) {
-          onGeometryError({
-            geometryId: surfaceOnRelating.value,
-            elementId: boundary.expressID,
-            error,
-          });
-          continue;
+          if (!onGeometryFailed) {
+            console.log(
+              `Fragments: Could not process space boundary geometry for #${id}`,
+            );
+            continue;
+          }
+          geometryId = getNextId();
+          onGeometryFailed({ id: geometryId, error });
         }
-
-        const geometryId = getNextId();
-
-        onGeometryLoaded({
-          id: geometryId,
-          geometry: geomData,
-        });
 
         const geometryInstance: IfcGeometryInstance = {
           id: geometryId,

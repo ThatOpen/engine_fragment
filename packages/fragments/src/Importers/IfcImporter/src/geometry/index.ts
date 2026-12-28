@@ -83,8 +83,8 @@ export class IfcGeometryProcessor {
     };
 
     if (data.representationResolver) {
-      reader.onGeometryError = (error) => {
-        resolver.addError(error);
+      reader.onGeometryFailed = (representation) => {
+        resolver.addFailed(representation);
       };
     }
 

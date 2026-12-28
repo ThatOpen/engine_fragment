@@ -53,12 +53,10 @@ export interface ImportedRepresentation extends LoadedRepresentation {
   instances: Iterable<RepresentationInstance>;
 }
 
-/** A geometry that could not be read, so the element is stored without it. */
-export interface GeometryError {
-  /** The express id of the geometry in the file. */
-  geometryId: number;
-  elementId: number;
-  /** What was thrown. The same for every element that uses the geometry. */
+/** A representation whose geometry could not be read. */
+export interface FailedRepresentation
+  extends Omit<ImportedRepresentation, "geometry"> {
+  /** What was thrown. */
   error: unknown;
 }
 
@@ -67,10 +65,11 @@ export interface ResolveContext {
   /** The representations of the output model. */
   representations: readonly ImportedRepresentation[];
   /**
-   * The geometries missing from the output model, once for each time an element
-   * uses one. They are logged only when there is no resolver.
+   * The representations that need a geometry from the resolver. Those it leaves
+   * out are missing from the output model. They are logged only when there is
+   * no resolver.
    */
-  errors: readonly GeometryError[];
+  failed: readonly FailedRepresentation[];
 }
 
 /** The geometry stored in place of an {@link ImportedRepresentation}. */
@@ -101,7 +100,8 @@ export interface IRepresentationResolver {
    * Called once for each output model, when its geometry has been read.
    * Anything it throws fails the conversion.
    * @returns what to store for each representation, by
-   * {@link ImportedRepresentation.id}. Those left out are stored as they are.
+   * {@link ImportedRepresentation.id}. Those left out are stored as they are,
+   * or not at all if they {@link ResolveContext.failed}.
    */
   resolve(
     context: ResolveContext,

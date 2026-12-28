@@ -1,9 +1,19 @@
 import { readFile } from "fs/promises";
 import * as path from "path";
 import * as THREE from "three";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+  type MockInstance,
+} from "vitest";
 import {
   IfcImporter,
+  type GeometryData,
   type ImportedRepresentation,
   type IRepresentationResolver,
   type ResolveContext,
@@ -69,12 +79,17 @@ describe("representationResolver", () => {
   let bytes: Uint8Array;
   let plain: Uint8Array;
 
-  const convert = (representationResolver?: IRepresentationResolver) => {
+  const convert = (
+    representationResolver?: IRepresentationResolver,
+    options: { bytes?: Uint8Array; spaceBoundaries?: boolean } = {},
+  ) => {
     const importer = new IfcImporter();
     importer.wasm = { path: webIfcDir + path.sep, absolute: true };
+    importer.geometryProcessSettings.processIfcRelSpaceBoundarySecondLevel =
+      options.spaceBoundaries;
     return importer.process({
       id: "resolver",
-      bytes,
+      bytes: options.bytes ?? bytes,
       raw: true,
       representationResolver,
     });
@@ -182,35 +197,173 @@ describe("representationResolver", () => {
     await expect(convert({ resolve })).rejects.toBe(error);
   }, 60_000);
 
-  test("gives resolve the geometries that could not be read", async () => {
+  describe("with geometry that could not be read", () => {
     const error = new Error("broken geometry");
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const breakPlateA = () =>
-      vi.spyOn(GeomsFbUtils, "getShellData").mockImplementationOnce(() => {
-        throw error;
-      });
-    try {
-      breakPlateA();
-      const resolve = vi.fn(async (_: ResolveContext) => new Map());
-      await convert({ resolve });
-      const { representations, errors } = resolve.mock.calls[0][0];
-      expect(representations).toHaveLength(1);
-      expect(errors).toEqual([
-        {
-          geometryId: expect.any(Number),
-          elementId: expect.any(Number),
-          error,
-        },
-      ]);
-      expect(errors[0].error).toBe(error);
-      const message = `Fragments: Problematic geometry: ${errors[0].geometryId}`;
-      expect(log).not.toHaveBeenCalledWith(message);
+    const { getShellData } = GeomsFbUtils;
 
-      breakPlateA();
-      await convert();
-      expect(log).toHaveBeenCalledWith(message);
-    } finally {
+    /** Makes one of the geometries of the next conversion fail. */
+    const breakGeometry = (position: number) => {
+      let count = 0;
+      vi.spyOn(GeomsFbUtils, "getShellData").mockImplementation((data) => {
+        if (count++ === position) throw error;
+        return getShellData.call(GeomsFbUtils, data);
+      });
+    };
+
+    /** The failed representations, with the guids of their instances. */
+    const readFailed = ({ failed }: ResolveContext) =>
+      failed.map((representation) => ({
+        error: representation.error,
+        guids: Array.from(representation.instances, ({ guid }) => guid),
+      }));
+
+    /** Stores the failed representations as the first one that was read. */
+    const replaceFailed = ({ representations, failed }: ResolveContext) => {
+      const [{ geometry }] = representations;
+      return new Map(failed.map(({ id }) => [id, { geometry }]));
+    };
+
+    const edit = (from: RegExp, to: string) => {
+      const text = new TextDecoder().decode(bytes);
+      expect(text).toMatch(from);
+      return new TextEncoder().encode(text.replace(from, to));
+    };
+
+    let log: MockInstance<typeof console.log>;
+
+    beforeEach(() => {
+      log = vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
       vi.restoreAllMocks();
-    }
-  }, 60_000);
+    });
+
+    test("logs it without a resolver, and leaves it out of the model", async () => {
+      breakGeometry(0);
+      const withoutResolver = await convert();
+      const message = expect.stringContaining("Problematic geometry");
+      expect(log).toHaveBeenCalledWith(message);
+
+      log.mockClear();
+      breakGeometry(0);
+      let failed: ReturnType<typeof readFailed> = [];
+      const leftOut = await convert({
+        resolve: async (context) => {
+          failed = readFailed(context);
+          return new Map();
+        },
+      });
+      expect(log).not.toHaveBeenCalledWith(message);
+      expect(failed).toEqual([{ error, guids: [GUID_A] }]);
+      expect(Buffer.from(leftOut).equals(Buffer.from(withoutResolver))).toBe(
+        true,
+      );
+    }, 60_000);
+
+    test("stores the geometry that the resolver replaces it with", async () => {
+      breakGeometry(0);
+      let plateBInPlaceOfA: string[] = [];
+      const replaced = await convert({
+        resolve: async (context) => {
+          const [instance] = context.failed[0].instances;
+          plateBInPlaceOfA = placedCorners(
+            context.representations[0],
+            instance.getTransform(new THREE.Matrix4()),
+          );
+          return replaceFailed(context);
+        },
+      });
+      const [plateA, plateB] = readPlates("replaced", replaced);
+      expect(plateA.representationId).toBe(plateB.representationId);
+      expect(plateA.corners).toEqual(plateBInPlaceOfA);
+      expect(plateB.corners).toEqual(readPlates("read", plain)[1].corners);
+    }, 60_000);
+
+    test.each([
+      {
+        name: "used by several elements",
+        // Plate B is an instance of the shape of plate A
+        input: () => edit(/(#105=IFCMAPPEDITEM\()#89/, "$1#49"),
+      },
+      {
+        name: "with exact duplicates",
+        // Plate B has a shape of its own, with the points of plate A
+        input: () => {
+          const text = new TextDecoder().decode(bytes);
+          const [, points] = text.match(/#10=(IFCCARTESIANPOINTLIST3D.*)/)!;
+          return edit(/#50=IFCCARTESIANPOINTLIST3D.*/, `#50=${points}`);
+        },
+      },
+    ])(
+      "gives every instance of one $name",
+      async ({ name, input }) => {
+        let geometry: GeometryData;
+        await convert({
+          resolve: async ({ representations }) => {
+            geometry = representations[0].geometry;
+            return new Map();
+          },
+        });
+        breakGeometry(0);
+        let failed: ReturnType<typeof readFailed> = [];
+        const replaced = await convert(
+          {
+            resolve: async (context) => {
+              failed = readFailed(context);
+              expect(context.representations).toHaveLength(0);
+              return new Map(
+                context.failed.map(({ id }) => [id, { geometry }]),
+              );
+            },
+          },
+          { bytes: input() },
+        );
+        expect(failed).toEqual([{ error, guids: [GUID_A, GUID_B] }]);
+        const [plateA, plateB] = readPlates(`replaced ${name}`, replaced);
+        expect(plateA.representationId).toBe(plateB.representationId);
+        expect(plateA.corners).not.toEqual(plateB.corners);
+      },
+      60_000,
+    );
+
+    test("gives those of space boundaries", async () => {
+      const guid = "0BoundaryAAAAAAAAAAAAA0";
+      const data = edit(
+        /ENDSEC;\s*END-ISO/,
+        [
+          "#200=IFCSPACE('0SpaceAAAAAAAAAAAAAAAA0',$,'Space',$,$,#9,$,$,.ELEMENT.,.INTERNAL.,$);",
+          "#201=IFCCARTESIANPOINT((0.,0.,0.));",
+          "#202=IFCCARTESIANPOINT((1000.,0.,0.));",
+          "#203=IFCCARTESIANPOINT((1000.,0.,1000.));",
+          "#204=IFCCARTESIANPOINT((0.,0.,1000.));",
+          "#205=IFCPOLYLOOP((#201,#202,#203,#204));",
+          "#206=IFCFACEOUTERBOUND(#205,.T.);",
+          "#207=IFCPLANE(#2);",
+          "#208=IFCFACESURFACE((#206),#207,.T.);",
+          "#209=IFCCONNECTIONSURFACEGEOMETRY(#208,$);",
+          `#210=IFCRELSPACEBOUNDARY2NDLEVEL('${guid}',$,$,$,#200,#102,#209,.PHYSICAL.,.INTERNAL.,$,$);`,
+          "ENDSEC;",
+          "END-ISO",
+        ].join("\n"),
+      );
+      // The two plates are read before it
+      breakGeometry(2);
+      let failed: ReturnType<typeof readFailed> = [];
+      const replaced = await convert(
+        {
+          resolve: async (context) => {
+            failed = readFailed(context);
+            return replaceFailed(context);
+          },
+        },
+        { bytes: data, spaceBoundaries: true },
+      );
+      expect(failed).toEqual([{ error, guids: [guid] }]);
+      const model = new SingleThreadedFragmentsModel("boundary", replaced);
+      const ids = model.getLocalIdsByGuids([GUID_A, guid]) as number[];
+      const [[plate], [boundary]] = model.getItemsGeometry(ids);
+      expect(boundary.representationId).toBe(plate.representationId);
+    }, 60_000);
+  });
 });

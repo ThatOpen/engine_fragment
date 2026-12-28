@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
-  GeometryError,
+  FailedRepresentation,
   ResolveContext,
   IRepresentationResolver,
   LoadedRepresentation,
@@ -43,6 +43,7 @@ interface InstanceIndex {
 /** What the instances are read from. */
 interface ContextSource {
   representations: LoadedRepresentation[];
+  failed: Omit<FailedRepresentation, "instances">[];
   items: PlacedElement[];
   localTransforms: IfcLocalTransform[];
 }
@@ -60,9 +61,12 @@ function setLocalMatrix(target: THREE.Matrix4, { data }: IfcLocalTransform) {
 
 function indexInstances({
   representations,
+  failed,
   items,
 }: ContextSource): InstanceIndex {
-  const orders = new Map(representations.map(({ id }, i) => [id, i]));
+  const orders = new Map(
+    [...representations, ...failed].map(({ id }, i) => [id, i]),
+  );
   const starts = new Uint32Array(orders.size + 1);
   for (const { element } of items) {
     for (const { id } of element.geometries) {
@@ -86,6 +90,17 @@ function indexInstances({
   return { starts, itemIndices, slots };
 }
 
+/** Removes the instances of some representations, and the items left without any. */
+function removeInstances(items: PlacedElement[], ids: Set<number>) {
+  let count = 0;
+  for (const item of items) {
+    const { element } = item;
+    element.geometries = element.geometries.filter(({ id }) => !ids.has(id));
+    if (element.geometries.length > 0) items[count++] = item;
+  }
+  items.length = count;
+}
+
 /**
  * Decides which geometries a conversion stores: all the ones it reads or, with
  * a resolver from the caller, the ones that one resolves to.
@@ -93,7 +108,7 @@ function indexInstances({
 export class RepresentationResolver {
   private _representations: LoadedRepresentation[] = [];
 
-  private _errors: GeometryError[] = [];
+  private _failed: Omit<FailedRepresentation, "instances">[] = [];
 
   private _custom?: IRepresentationResolver;
 
@@ -107,15 +122,19 @@ export class RepresentationResolver {
     this._representations.push(representation);
   }
 
-  /** Adds a geometry that could not be read, for the custom resolver. */
-  addError(error: GeometryError) {
-    this._errors.push(error);
+  /**
+   * Adds a representation whose geometry could not be read, for the custom
+   * resolver to replace.
+   */
+  addFailed(representation: Omit<FailedRepresentation, "instances">) {
+    this._failed.push(representation);
   }
 
   /**
    * With a custom resolver, updates the geometry ids and local transforms of
    * `items` to what it resolves to, and adds the local transforms they need to
-   * `localTransforms`. Without one, they don't change.
+   * `localTransforms`. Removes the instances of failed representations that it
+   * leaves out. Without one, they don't change.
    * @returns the geometries to store.
    */
   async buildGeometries(
@@ -123,11 +142,14 @@ export class RepresentationResolver {
     localTransforms: IfcLocalTransform[],
   ): Promise<StoredGeometry[]> {
     const representations = this._representations;
+    const failed = this._failed;
     this._representations = [];
+    this._failed = [];
     if (!this._custom) return representations;
 
     const { context, close } = this.createContext({
       representations,
+      failed,
       items,
       localTransforms,
     });
@@ -155,10 +177,17 @@ export class RepresentationResolver {
       }
     >();
 
-    for (const representation of representations) {
+    const missing = new Set<number>();
+    for (const representation of [...representations, ...failed]) {
       const importedId = representation.id;
-      const { geometry, transform }: ResolvedRepresentation =
-        resolved.get(importedId) ?? representation;
+      const entry: ResolvedRepresentation | undefined =
+        resolved.get(importedId) ??
+        ("geometry" in representation ? representation : undefined);
+      if (!entry) {
+        missing.add(importedId);
+        continue;
+      }
+      const { geometry, transform } = entry;
       let outputId = outputIds.get(geometry);
       if (outputId === undefined) {
         outputId = importedId;
@@ -178,6 +207,8 @@ export class RepresentationResolver {
         localTransforms: new Map(),
       });
     }
+
+    if (missing.size > 0) removeInstances(items, missing);
 
     const local = new THREE.Matrix4();
     for (const { element } of items) {
@@ -248,12 +279,19 @@ export class RepresentationResolver {
       }
     }
 
+    const instancesAt = (order: number) => ({
+      [Symbol.iterator]: () => iterate(order),
+    });
+
     const context: ResolveContext = {
-      representations: data.representations.map((representation, order) => ({
+      representations: data.representations.map((representation, i) => ({
         ...representation,
-        instances: { [Symbol.iterator]: () => iterate(order) },
+        instances: instancesAt(i),
       })),
-      errors: this._errors,
+      failed: data.failed.map((representation, i) => ({
+        ...representation,
+        instances: instancesAt(data.representations.length + i),
+      })),
     };
 
     return {
