@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GeomsFbUtils } from "../../../../Utils/shells";
 import type {
+  GeometryError,
   ResolveContext,
   IRepresentationResolver,
   LoadedRepresentation,
@@ -92,6 +93,8 @@ function indexInstances({
 export class RepresentationResolver {
   private _representations: LoadedRepresentation[] = [];
 
+  private _errors: GeometryError[] = [];
+
   private _custom?: IRepresentationResolver;
 
   /** @param custom The resolver of the caller, if any. */
@@ -102,6 +105,11 @@ export class RepresentationResolver {
   /** Adds a representation of the file. */
   add(representation: LoadedRepresentation) {
     this._representations.push(representation);
+  }
+
+  /** Adds a geometry that could not be read, for the custom resolver. */
+  addError(error: GeometryError) {
+    this._errors.push(error);
   }
 
   /**
@@ -245,6 +253,7 @@ export class RepresentationResolver {
         ...representation,
         instances: { [Symbol.iterator]: () => iterate(order) },
       })),
+      errors: this._errors,
     };
 
     return {

@@ -7,12 +7,14 @@ import {
   IfcGeometryInstance,
 } from "./ifc-file-reader";
 import { IfcImporter } from "../..";
+import { GeometryError } from "../types";
 
 export class SpaceBoundaryReader {
   read(
     webIfc: WEBIFC.IfcAPI,
     serializer: IfcImporter,
     onGeometryLoaded: (data: { id: number; geometry: GeometryData }) => void,
+    onGeometryError: (error: GeometryError) => void,
     onElementLoaded: (data: {
       element: IfcElement;
       position: number[];
@@ -105,10 +107,12 @@ export class SpaceBoundaryReader {
             raw: false,
             settings: serializer.geometryProcessSettings,
           });
-        } catch {
-          console.log(
-            `Fragments: Could not process space boundary geometry for #${id}`,
-          );
+        } catch (error) {
+          onGeometryError({
+            geometryId: surfaceOnRelating.value,
+            elementId: boundary.expressID,
+            error,
+          });
           continue;
         }
 

@@ -10,6 +10,7 @@ import {
 } from "..";
 import { SingleThreadedFragmentsModel } from "../../../FragmentsModels";
 import type { ShellData } from "../../../Utils";
+import { GeomsFbUtils } from "../../../Utils/shells";
 
 const assetDir = path.resolve(import.meta.dirname, "../../../../../..");
 const webIfcDir = path.dirname(import.meta.resolve("web-ifc"));
@@ -179,5 +180,37 @@ describe("representationResolver", () => {
     const error = new Error("resolve failed");
     const resolve = () => Promise.reject(error);
     await expect(convert({ resolve })).rejects.toBe(error);
+  }, 60_000);
+
+  test("gives resolve the geometries that could not be read", async () => {
+    const error = new Error("broken geometry");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const breakPlateA = () =>
+      vi.spyOn(GeomsFbUtils, "getShellData").mockImplementationOnce(() => {
+        throw error;
+      });
+    try {
+      breakPlateA();
+      const resolve = vi.fn(async (_: ResolveContext) => new Map());
+      await convert({ resolve });
+      const { representations, errors } = resolve.mock.calls[0][0];
+      expect(representations).toHaveLength(1);
+      expect(errors).toEqual([
+        {
+          geometryId: expect.any(Number),
+          elementId: expect.any(Number),
+          error,
+        },
+      ]);
+      expect(errors[0].error).toBe(error);
+      const message = `Fragments: Problematic geometry: ${errors[0].geometryId}`;
+      expect(log).not.toHaveBeenCalledWith(message);
+
+      breakPlateA();
+      await convert();
+      expect(log).toHaveBeenCalledWith(message);
+    } finally {
+      vi.restoreAllMocks();
+    }
   }, 60_000);
 });

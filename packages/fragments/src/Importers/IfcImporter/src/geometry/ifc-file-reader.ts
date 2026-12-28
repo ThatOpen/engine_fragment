@@ -7,7 +7,7 @@ import * as TFB from "../../../../Schema";
 import { CivilReader } from "./ifc/civil-reader";
 import { AlignmentData, GridData } from "../../../../FragmentsModels";
 import { IfcImporter } from "../..";
-import { LoadedRepresentation, ProcessData } from "../types";
+import { GeometryError, LoadedRepresentation, ProcessData } from "../types";
 import { GridReader, GridReadError } from "./grid-reader";
 import { SpaceBoundaryReader } from "./space-boundary-reader";
 import { Hasher } from "./geometry-hash";
@@ -56,6 +56,10 @@ export type TransformData = {
   py: number;
   pz: number;
 };
+
+function logGeometryError({ geometryId }: GeometryError) {
+  console.log(`Fragments: Problematic geometry: ${geometryId}`);
+}
 
 /** Logs a {@link GridReadError} as one console line. */
 function logGridReadError(error: GridReadError) {
@@ -114,8 +118,9 @@ export class IfcFileReader {
   private _previousGeometriesScales = new Map<number, string>();
   private _previousLocalTransforms = new Map<string, IfcLocalTransform>();
 
-  private _problematicGeometries = new Set<number>();
-  private _problematicGeometriesHashes = new Set<string>();
+  /** What was thrown for each, or undefined for those without triangles. */
+  private _problematicGeometries = new Map<number, unknown>();
+  private _problematicGeometriesHashes = new Map<string, unknown>();
 
   private _coordinatesInitialized = false;
 
@@ -163,6 +168,8 @@ export class IfcFileReader {
   }) => void = () => {};
 
   onGeometryLoaded: (data: LoadedRepresentation) => void = () => {};
+
+  onGeometryError: (error: GeometryError) => void = logGeometryError;
 
   onLocalTransformLoaded: (localTransform: IfcLocalTransform) => void =
     () => {};
@@ -369,6 +376,7 @@ export class IfcFileReader {
         this._ifcAPI,
         this._serializer,
         (data) => this.onGeometryLoaded(data),
+        (error) => this.onGeometryError(error),
         (data) => this.onElementLoaded(data),
         () => this._nextId++,
       );
@@ -578,7 +586,7 @@ export class IfcFileReader {
     if (buffers === null) {
       // console.log(`Fragments: Zero length geometry: ${geometryData.id}`);
       element.geometries.pop();
-      this._problematicGeometries.add(geometryData.id);
+      this._problematicGeometries.set(geometryData.id, undefined);
       geometry.delete();
       return;
     }
@@ -639,9 +647,12 @@ export class IfcFileReader {
     const { units } = this.removeScale(transformArray);
 
     if (this._problematicGeometries.has(geometryRef.geometryExpressID)) {
-      console.log(
-        `Fragments: Problematic geometry: ${geometryRef.geometryExpressID}`,
-      );
+      const geometryId = geometryRef.geometryExpressID;
+      const error = this._problematicGeometries.get(geometryId);
+      const data = { geometryId, elementId: element.id, error };
+      // One without triangles isn't an error, so it is only logged
+      if (error === undefined) logGeometryError(data);
+      else this.onGeometryError(data);
       return;
     }
 
@@ -704,7 +715,7 @@ export class IfcFileReader {
     if (buffers === null) {
       // console.log(`Fragments: Zero length geometry: ${geometryData.id}`);
       element.geometries.pop();
-      this._problematicGeometries.add(geometryData.id);
+      this._problematicGeometries.set(geometryData.id, undefined);
       return;
     }
 
@@ -793,10 +804,14 @@ export class IfcFileReader {
     const hash = `${vertexCount}-${triangleCount}-${hashAreaSum}-${hashBigArea}-${hashVolume}-${cx}-${cy}-${cz}-${minX}-${minY}-${minZ}-${maxX}-${maxY}-${maxZ}-${vertexKey}`;
 
     if (this._problematicGeometriesHashes.has(hash)) {
-      console.log(`Fragments: Problematic geometry: ${geometryData.id}`);
+      const error = this._problematicGeometriesHashes.get(hash);
+      this.onGeometryError({
+        geometryId: geometryRef.geometryExpressID,
+        elementId: element.id,
+        error,
+      });
       element.geometries.pop();
-      this._problematicGeometries.add(geometryData.id);
-      this._problematicGeometriesHashes.add(hash);
+      this._problematicGeometries.set(geometryData.id, error);
       return;
     }
 
@@ -844,10 +859,14 @@ export class IfcFileReader {
           metrics: { area: areaSum, volume },
         });
       } catch (error) {
-        console.log(`Fragments: Problematic geometry: ${geometryData.id}`);
+        this.onGeometryError({
+          geometryId: geometryRef.geometryExpressID,
+          elementId: element.id,
+          error,
+        });
         element.geometries.pop();
-        this._problematicGeometries.add(geometryData.id);
-        this._problematicGeometriesHashes.add(hash);
+        this._problematicGeometries.set(geometryData.id, error);
+        this._problematicGeometriesHashes.set(hash, error);
       }
     }
   }
