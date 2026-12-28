@@ -60,6 +60,8 @@ export class MeshManager {
   // modelId can be reused by a newer model before a disposed one's last
   // messages arrive, a uid can't.
   private readonly _models = new Map<ModelUid, FragmentsModel>();
+  private _lastUid = 0;
+
   readonly materials = new MaterialManager();
   readonly lod = new LODManager(this.materials);
   readonly requests = new RequestsManager();
@@ -107,6 +109,12 @@ export class MeshManager {
   constructor(onUpdate: () => void) {
     this._onUpdate = onUpdate;
     this.requests.onFinish = (seq, uid) => this.handleFinish(seq, uid);
+    // Covers models put in the list directly instead of through _add().
+    const register = ({ value }: { value: FragmentsModel }) => {
+      this._models.set(value._uid, value);
+    };
+    this.list.onItemSet.add(register);
+    this.list.onItemUpdated.add(register);
     this.list.onItemDeleted.add(() => {
       this.finishEmptyScene();
       this.resolveReadyWaiters();
@@ -128,6 +136,13 @@ export class MeshManager {
   }
 
   /**
+   * Internal method to get a uid for a new model. Don't use this directly.
+   */
+  _newUid() {
+    return ++this._lastUid as ModelUid;
+  }
+
+  /**
    * Internal method to register a model. Don't use this directly.
    */
   _add(model: FragmentsModel) {
@@ -145,6 +160,9 @@ export class MeshManager {
     this._finishSeq.delete(model._uid);
     if (this.list.get(model.modelId) === model) {
       this.list.delete(model.modelId);
+    } else {
+      // No list event to do it: fences don't wait for this model anymore.
+      this.resolveReadyWaiters();
     }
   }
 

@@ -391,6 +391,13 @@ export class MaterialManager {
     this._modelMaterialMapping.delete(uid);
   }
 
+  /**
+   * @deprecated Does nothing. Each model has its own slot, even among models
+   * that share a modelId, so there is none to release before loading a
+   * modelId again. {@link FragmentsModel.dispose} frees the model's slot.
+   */
+  releaseModelSlot(_modelId: string) {}
+
   get(data: MaterialDefinition, request: any) {
     const { uid, objectClass, currentLod, templateId } = request;
     if (

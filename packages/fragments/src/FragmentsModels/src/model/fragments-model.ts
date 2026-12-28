@@ -48,6 +48,16 @@ import { SetupManager } from "./setup-manager";
 import { ViewManager } from "./view-manager";
 import { VisibilityManager } from "./visibility-manager";
 
+/** What a {@link FragmentsModel} is made of. */
+type FragmentsModelOptions = {
+  modelId: string;
+  uid: ModelUid;
+  meshManager: MeshManager;
+  threads: FragmentsConnection;
+  editor: Editor;
+  threadGroup?: string;
+};
+
 /**
  * The main class for managing a 3D model loaded from a fragments file. Handles geometry, materials, visibility, highlighting, sections, and more. This class orchestrates multiple specialized managers to handle different aspects of the model like mesh management, item data, raycasting, etc. It maintains the overall state and provides the main interface for interacting with the model. The model data is loaded and processed asynchronously across multiple threads.
  */
@@ -243,21 +253,30 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * The constructor of the fragments model. Don't use this directly. Use the {@link FragmentsModels.load} instead.
    */
-  constructor({
-    modelId,
-    uid,
-    meshManager,
-    threads,
-    editor,
-    threadGroup,
-  }: {
-    modelId: string;
-    uid: ModelUid;
-    meshManager: MeshManager;
-    threads: FragmentsConnection;
-    editor: Editor;
-    threadGroup?: string;
-  }) {
+  constructor(options: FragmentsModelOptions);
+  /**
+   * @deprecated Use {@link FragmentsModels.load}, or pass a single object.
+   */
+  constructor(
+    modelId: string,
+    meshManager: MeshManager,
+    threads: FragmentsConnection,
+    editor: Editor,
+    threadGroup?: string,
+  );
+  constructor(
+    ...args:
+      | [options: FragmentsModelOptions]
+      | [
+          modelId: string,
+          meshManager: MeshManager,
+          threads: FragmentsConnection,
+          editor: Editor,
+          threadGroup?: string,
+        ]
+  ) {
+    const { modelId, uid, meshManager, threads, editor, threadGroup } =
+      args.length === 1 ? args[0] : FragmentsModel.fromPositional(...args);
     this._modelId = modelId;
     this._uid = uid;
     this.object.name = modelId;
@@ -274,6 +293,22 @@ export class FragmentsModel implements IFragmentsModel<true> {
       mesh.geometry.dispose();
       MiscHelper.forEach(mesh.material, (mat) => mat.dispose());
     });
+  }
+
+  /** The options the deprecated positional constructor stands for. */
+  private static fromPositional(
+    modelId: string,
+    meshManager: MeshManager,
+    threads: FragmentsConnection,
+    editor: Editor,
+    threadGroup?: string,
+  ): FragmentsModelOptions {
+    const uid = meshManager._newUid();
+    // The caller doesn't know the uid, so it can't record the group itself.
+    if (threadGroup !== undefined) {
+      threads.setModelThreadGroup(uid, threadGroup);
+    }
+    return { modelId, uid, meshManager, threads, editor, threadGroup };
   }
 
   /**

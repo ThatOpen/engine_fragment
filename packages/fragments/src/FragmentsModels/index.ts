@@ -195,8 +195,6 @@ export class FragmentsModels {
     (event: LoadProgressEvent) => void
   >();
 
-  private _lastUid = 0;
-
   /** How to abort each load in flight, see {@link abort}. */
   private readonly _loadAborts = new Map<ModelUid, () => void>();
 
@@ -479,7 +477,7 @@ export class FragmentsModels {
    * directly; use {@link load} instead.
    */
   _createModel(modelId: string, threadGroup?: string) {
-    const uid = ++this._lastUid as ModelUid;
+    const uid = this.models._newUid();
     // Record the model's group before we issue any worker request so the
     // pool routing in fragments-connection picks the right thread.
     this._connection.setModelThreadGroup(uid, threadGroup);
