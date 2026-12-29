@@ -8,6 +8,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* Splitting needs `web-ifc` and its wasm file at runtime, which it did not before: the app creates the `LineResolver` and passes it in. Importing the splitter still does not bundle `web-ifc`.
 * `IfcSplitter.split` and `extract` take a `LineResolver` instead of the path of the input, created with an index that has references: `api.CreateLineResolver(await api.CreateLineIndex(file, { references: true }))`. `IfcSplitterIO` no longer has `readableStream`, and its `writableStream` gets bytes (`Uint8Array`) instead of strings.
 * The ids that `split`, `extract` and `onSplitsResolved` give are a `LineSet` (`has`, `size`, iteration in ascending order) instead of a `Set`, and `GroupData.rewrittenLines` has the references that change instead of the text of the line.
 * Files with express ids over 4294967295 are refused.
