@@ -2,9 +2,8 @@
 // Parse helpers: manual charCode-based extractors for speed on 37M+ lines.
 //
 // They live apart from ifc-parsing-utils because that module imports the
-// web-ifc namespace, and the IfcSplitter only needs these. Importing the
-// splitter must not bundle web-ifc (#378). ifc-parsing-utils re-exports them,
-// so every existing import keeps working.
+// web-ifc namespace. It re-exports them, so every existing import keeps
+// working.
 // ---------------------------------------------------------------------------
 
 export interface LineMeta {

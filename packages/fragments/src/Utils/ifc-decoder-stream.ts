@@ -1,14 +1,12 @@
-// Line decoding for IFC streams. No web-ifc import here on purpose (#378):
-// the IfcSplitter uses this module, and importing the splitter must not bundle
-// web-ifc. ifc-stream re-exports everything, so existing imports keep working.
+// Line decoding for IFC streams, without a web-ifc import. ifc-stream
+// re-exports everything.
 
 const crCharCode = 13; // "\r";
 const nl = "\n";
 
 /**
  * Decodes the bytes of an IFC file into its lines, one string per line, with
- * CR/LF line breaks removed. This is the shape an `IfcSplitterIO`
- * `readableStream` returns.
+ * CR/LF line breaks removed.
  *
  * @param encoding - A `TextDecoder` label, `"utf-8"` by default. It only
  * matters for raw bytes above 0x7F inside strings. A conformant IFC encodes

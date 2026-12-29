@@ -2,40 +2,13 @@ import { describe, expect, test } from "vitest";
 import {
   ELEMENT_TYPES,
   IfcSplitter,
-  IfcSplitterIO,
   IfcSplitterWarningEvent,
   listIdxByType,
 } from ".";
+import { MemoryIO, openLines } from "./test-utils";
 
 // Splitter fixes checked on small hand-written IFC files (issues #372, #374,
 // #375, #376, #379). Nothing here reads real-world models.
-
-class MemoryIO implements IfcSplitterIO {
-  readonly sinks = new Map<string, string>();
-
-  constructor(private readonly source: string) {}
-
-  async readableStream(): Promise<ReadableStream<string>> {
-    const lines = this.source.split("\n");
-    let i = 0;
-    return new ReadableStream<string>({
-      pull(controller) {
-        if (i >= lines.length) controller.close();
-        else controller.enqueue(lines[i++]);
-      },
-    });
-  }
-
-  async writableStream(filePath: string): Promise<WritableStream<string>> {
-    this.sinks.set(filePath, "");
-    const sinks = this.sinks;
-    return new WritableStream<string>({
-      write(chunk) {
-        sinks.set(filePath, sinks.get(filePath) + chunk);
-      },
-    });
-  }
-}
 
 const file = (dataLines: string[], schema = "IFC4") =>
   [
@@ -106,11 +79,10 @@ const dangling = (text: string) => {
   const out: string[] = [];
   for (const line of text.split("\n")) {
     if (!/^#\d+=/.test(line)) continue;
-    const body = line
-      .replace(/'(?:[^']|'')*'/g, "''")
-      .slice(line.indexOf("("));
+    const body = line.replace(/'(?:[^']|'')*'/g, "''").slice(line.indexOf("("));
     for (const m of body.matchAll(/#(\d+)/g)) {
-      if (!ids.has(Number(m[1]))) out.push(`${line.match(/^#\d+/)![0]} -> #${m[1]}`);
+      if (!ids.has(Number(m[1])))
+        out.push(`${line.match(/^#\d+/)![0]} -> #${m[1]}`);
     }
   }
   return out;
@@ -121,12 +93,12 @@ const split = async (
   parts: number,
   config?: ConstructorParameters<typeof IfcSplitter>[1],
 ) => {
-  const io = new MemoryIO(source);
+  const io = new MemoryIO();
   const splitter = new IfcSplitter(io, config);
   const warnings: IfcSplitterWarningEvent[] = [];
   splitter.onSplitWarning.add((event) => warnings.push(event));
-  await splitter.split("in.ifc", parts, (g) => `out_${g}.ifc`);
-  return { outputs: [...io.sinks.values()], warnings };
+  await splitter.split(await openLines(source), parts, (g) => `out_${g}.ifc`);
+  return { outputs: [...io.sinks.values()].map(({ text }) => text), warnings };
 };
 
 describe("IfcSplitter default element types (issue #372)", () => {
@@ -150,7 +122,12 @@ describe("IfcSplitter default element types (issue #372)", () => {
     const lines = [...spatial()];
     const bars: number[] = [];
     for (let i = 0; i < 4; i++) {
-      const block = element(100 + i * 10, "IFCREINFORCINGBAR", `R${i}`, ",$,$,$,$,$,.MAIN.,$");
+      const block = element(
+        100 + i * 10,
+        "IFCREINFORCINGBAR",
+        `R${i}`,
+        ",$,$,$,$,$,.MAIN.,$",
+      );
       lines.push(...block);
       bars.push(100 + i * 10 + 6);
     }
@@ -158,7 +135,9 @@ describe("IfcSplitter default element types (issue #372)", () => {
       `#200=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000200',$,$,$,(${bars.map((b) => `#${b}`).join(",")}),#11);`,
     );
     const { outputs } = await split(file(lines), 2);
-    const counts = outputs.map((text) => text.match(/=IFCREINFORCINGBAR\(/g)?.length ?? 0);
+    const counts = outputs.map(
+      (text) => text.match(/=IFCREINFORCINGBAR\(/g)?.length ?? 0,
+    );
     expect(counts).toEqual([2, 2]);
   });
 });
@@ -227,7 +206,8 @@ describe("IfcSplitter relationships across parts (issue #374)", () => {
   test("relationships between parts are reported, not written with dangling refs", async () => {
     const { outputs, warnings } = await split(boundaries, 2);
     const written = new Set<number>();
-    for (const text of outputs) for (const id of definedIds(text)) written.add(id);
+    for (const text of outputs)
+      for (const id of definedIds(text)) written.add(id);
     const warned = new Set(warnings.map(({ context }) => context.id));
     for (const id of [132, 133, 134, 135]) {
       expect(written.has(id) || warned.has(id), `#${id}`).toBe(true);
@@ -311,7 +291,9 @@ describe("IfcSplitter lines that no element references (issue #375)", () => {
         for (const id of definedIds(text)) written.add(id);
         expect(dangling(text)).toEqual([]);
       }
-      expect([...definedIds(source)].filter((id) => !written.has(id))).toEqual([]);
+      expect([...definedIds(source)].filter((id) => !written.has(id))).toEqual(
+        [],
+      );
     });
   }
 
@@ -350,7 +332,9 @@ describe("IfcSplitter STEP comments (issue #376)", () => {
       expect(dangling(text)).toEqual([]);
       expect(text).not.toContain("/*");
     }
-    expect([...definedIds(source)].filter((id) => !written.has(id))).toEqual([]);
+    expect([...definedIds(source)].filter((id) => !written.has(id))).toEqual(
+      [],
+    );
   });
 
   test("a comment marker inside a string is text", async () => {
@@ -376,7 +360,13 @@ describe("IfcSplitter balanceBy (issue #379)", () => {
       lines.push(`#${next}=IFCCARTESIANPOINT((${p}.,0.,0.));`);
       points.push(next++);
     }
-    const [line, rep, shape, placement, wall] = [next, next + 1, next + 2, next + 3, next + 4];
+    const [line, rep, shape, placement, wall] = [
+      next,
+      next + 1,
+      next + 2,
+      next + 3,
+      next + 4,
+    ];
     next += 5;
     lines.push(
       `#${line}=IFCPOLYLINE((${points.map((p) => `#${p}`).join(",")}));`,

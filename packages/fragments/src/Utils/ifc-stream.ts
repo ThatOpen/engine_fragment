@@ -6,9 +6,8 @@ import {
   StepArgument,
 } from "./ifc-parsing-utils";
 
-// The decoder and the iterator do not need web-ifc; they live in
-// ifc-decoder-stream so the IfcSplitter can use them without bundling it
-// (#378). Re-exported here so every existing import keeps working.
+// The decoder and the iterator do not need web-ifc, so they have their own
+// module. Re-exported here so every existing import keeps working.
 export { IfcDecoderStream, streamAsyncIterator } from "./ifc-decoder-stream";
 
 type RawFactory = (args: StepArgument[]) => webIfc.IfcLineObject;
