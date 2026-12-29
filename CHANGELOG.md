@@ -11,7 +11,8 @@
 * `IfcSplitter.split` and `extract` take a `LineResolver` instead of the path of the input, created with an index that has references: `api.CreateLineResolver(await api.CreateLineIndex(file, { references: true }))`. `IfcSplitterIO` no longer has `readableStream`, and its `writableStream` gets bytes (`Uint8Array`) instead of strings.
 * The ids that `split`, `extract` and `onSplitsResolved` give are a `LineSet` (`has`, `size`, iteration in ascending order) instead of a `Set`, and `GroupData.rewrittenLines` has the references that change instead of the text of the line.
 * Files with express ids over 4294967295 are refused.
-* The `"parse"` stage of `onProgress` is gone, as indexing the file happens before. So are `IfcSplitter.parseIfc` and `forEachLine`, the types `VoidFillMap`, `AggregateMap` and `StyleMaps`, and the `IfcDecoderStream` export of `@thatopen/fragments/ifc-splitter` (it is still in `@thatopen/fragments`).
+* The `"parse"` stage of `onProgress` is gone, as indexing the file happens before. So are `IfcSplitter.parseIfc` and `forEachLine`, and the types `VoidFillMap`, `AggregateMap` and `StyleMaps`.
+* `IfcParserStream`, `IfcDecoderStream`, `streamAsyncIterator`, `parseStepArguments` and the helpers for IFC lines (`decodeStepString`, `extractLineMeta`, `extractRefs`, `splitIfcArgs`, `parseHashRef`, `extractArgsString`) are gone, as web-ifc can read a file without opening a model: `for await (const line of lines.readAll())`, where `lines` is a `LineResolver`. It reads from a `File`, a `Blob` or a function, not from a stream, and types that are not in the schema need `readAll({ raw: true })`.
 
 ## 3.6.2 (2026-12-09)
 
