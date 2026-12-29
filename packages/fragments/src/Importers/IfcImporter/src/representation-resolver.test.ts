@@ -106,7 +106,7 @@ describe("representationResolver", () => {
     plain = await convert();
   }, 60_000);
 
-  test("stores the representations that resolve leaves out as they are", async () => {
+  test("stores a representation unchanged when resolve() leaves it out", async () => {
     const resolve = vi.fn(async (_: ResolveContext) => new Map());
     const unchanged = await convert({ resolve });
     expect(resolve).toHaveBeenCalledTimes(1);
@@ -114,7 +114,7 @@ describe("representationResolver", () => {
     expect(Buffer.from(unchanged).equals(Buffer.from(plain))).toBe(true);
   }, 60_000);
 
-  test("gives resolve the instances of each representation", async () => {
+  test("passes each representation with its instances, readable only during resolve()", async () => {
     const [plainA, plainB] = readPlates("instances", plain);
     let reps: readonly ImportedRepresentation[] = [];
     let found: { guid: string; corners: string[] }[][] = [];
@@ -148,7 +148,7 @@ describe("representationResolver", () => {
     expect(() => Array.from(reps[0].instances)).toThrow("during resolve()");
   }, 60_000);
 
-  test("stores representations that resolve to the same geometry once", async () => {
+  test("stores a geometry once when several representations resolve to it", async () => {
     const [plainA, plainB] = readPlates("before-merge", plain);
     expect(plainA.representationId).not.toBe(plainB.representationId);
     expect(plainA.corners).not.toEqual(plainB.corners);
@@ -195,13 +195,13 @@ describe("representationResolver", () => {
     expect(mergedB.corners).not.toEqual(plainA.corners);
   }, 60_000);
 
-  test("fails with what the resolver throws", async () => {
+  test("rejects the conversion with the error that resolve() throws", async () => {
     const error = new Error("resolve failed");
     const resolve = () => Promise.reject(error);
     await expect(convert({ resolve })).rejects.toBe(error);
   }, 60_000);
 
-  test("a representation that the resolver keeps doesn't keep the elements", async () => {
+  test("releases the elements after resolve(), even if a representation is kept", async () => {
     setFlagsFromString("--expose_gc");
     const gc = runInNewContext("gc") as () => void;
     let kept: ImportedRepresentation | undefined;
@@ -241,7 +241,7 @@ describe("representationResolver", () => {
     expect(items.deref()).toBeUndefined();
   });
 
-  describe("with geometry that could not be read", () => {
+  describe("geometry that can't be parsed", () => {
     const cause = new Error("broken geometry");
     const invalid = { isParseError: true, type: "invalid", cause };
     const { getShellData } = GeomsFbUtils;
@@ -309,7 +309,7 @@ describe("representationResolver", () => {
       vi.restoreAllMocks();
     });
 
-    test("logs it without a resolver, and leaves it out of the model", async () => {
+    test("is left out of the model without a resolver, or when resolve() leaves it out", async () => {
       breakGeometry(0);
       const withoutResolver = await convert();
       expect(log).toHaveBeenCalledWith(
@@ -332,7 +332,7 @@ describe("representationResolver", () => {
       );
     }, 60_000);
 
-    test("logs the id of each geometry without a resolver", async () => {
+    test("is logged with its own id for each use, without a resolver", async () => {
       const message = (id: number) =>
         new GeometryParsingError("invalid", id, { cause }).message;
       const logged = () =>
@@ -358,7 +358,7 @@ describe("representationResolver", () => {
       expect(logged()).toEqual([message(47), message(87)]);
     }, 60_000);
 
-    test("stores the geometry that the resolver replaces it with", async () => {
+    test("is replaced by the geometry it resolves to", async () => {
       breakGeometry(0);
       let plateBInPlaceOfA: string[] = [];
       const replaced = await convert({
@@ -379,12 +379,12 @@ describe("representationResolver", () => {
 
     test.each([
       {
-        name: "used by several elements",
+        name: "several elements use it",
         // Plate B is an instance of the shape of plate A
         input: () => edit(/(#105=IFCMAPPEDITEM\()#89/, "$1#49"),
       },
       {
-        name: "with exact duplicates",
+        name: "it has an exact duplicate",
         // Plate B has a shape of its own, with the points of plate A
         input: () => {
           const text = new TextDecoder().decode(bytes);
@@ -393,7 +393,7 @@ describe("representationResolver", () => {
         },
       },
     ])(
-      "gives every instance of one $name",
+      "is passed once with all its instances, when $name",
       async ({ name, input }) => {
         let geometry: GeometryData;
         await convert({
@@ -424,7 +424,7 @@ describe("representationResolver", () => {
       60_000,
     );
 
-    describe("because it is empty", () => {
+    describe("of type empty", () => {
       const empty = { isParseError: true, type: "empty", cause: undefined };
 
       /** Both plates are instances of a shape without any faces. */
@@ -436,7 +436,7 @@ describe("representationResolver", () => {
         return new TextEncoder().encode(text);
       };
 
-      test("gives it once, with every instance", async () => {
+      test("is passed once with all its instances, and can be replaced", async () => {
         let failed: ReturnType<typeof readFailed> = [];
         let geometry: GeometryData;
         await convert({
@@ -468,7 +468,7 @@ describe("representationResolver", () => {
         expect(plateB.corners).toEqual(movedA.sort());
       }, 60_000);
 
-      test("leaves it out of the model if the resolver does", async () => {
+      test("is left out of the model when resolve() leaves it out", async () => {
         const leftOut = await convert(
           { resolve: async () => new Map() },
           { bytes: emptyPlates() },
@@ -477,7 +477,7 @@ describe("representationResolver", () => {
         expect(model.getItemsIdsWithGeometry()).toHaveLength(0);
       }, 60_000);
 
-      test("gives that of rebars", async () => {
+      test("is passed for a rebar", async () => {
         const data = edit(
           /ENDSEC;\s*END-ISO/,
           [
@@ -506,7 +506,7 @@ describe("representationResolver", () => {
         ]);
       }, 60_000);
 
-      test("gives that of space boundaries", async () => {
+      test("is passed for a space boundary", async () => {
         let failed: ReturnType<typeof readFailed> = [];
         await convert(
           {
@@ -521,7 +521,7 @@ describe("representationResolver", () => {
       }, 60_000);
     });
 
-    test("tells apart the kinds of geometry that are not supported", async () => {
+    test("is of type unsupported for a space boundary on a surface that can't be read", async () => {
       const text = new TextDecoder()
         .decode(withSpaceBoundary("(#201,#202,#203,#204)"))
         .replace(/#208=.*/, "#208=IFCCURVEBOUNDEDPLANE(#207,#205,());");
@@ -545,7 +545,7 @@ describe("representationResolver", () => {
       ]);
     }, 60_000);
 
-    test("gives those of space boundaries", async () => {
+    test("is of type invalid for a space boundary that throws, and can be replaced", async () => {
       const data = withSpaceBoundary("(#201,#202,#203,#204)");
       // The two plates are read before it
       breakGeometry(2);
