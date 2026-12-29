@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* `IfcSplitter` reads and writes IFC through the `LineResolver` of web-ifc instead of its own parser. It is faster and keeps less than half as much in memory, a file is only indexed once for any number of `split` and `extract` calls, and texts keep their encoding. A `#10` inside a text is no longer taken for a reference.
+
+### ⚠ BREAKING CHANGES
+
+* `IfcSplitter.split` and `extract` take a `LineResolver` instead of the path of the input, created with an index that has references: `api.CreateLineResolver(await api.CreateLineIndex(file, { references: true }))`. `IfcSplitterIO` no longer has `readableStream`, and its `writableStream` gets bytes (`Uint8Array`) instead of strings.
+* The ids that `split`, `extract` and `onSplitsResolved` give are a `LineSet` (`has`, `size`, iteration in ascending order) instead of a `Set`, and `GroupData.rewrittenLines` has the references that change instead of the text of the line.
+* Files with express ids over 4294967295 are refused.
+* The `"parse"` stage of `onProgress` is gone, as indexing the file happens before. So are `IfcSplitter.parseIfc` and `forEachLine`, the types `VoidFillMap`, `AggregateMap` and `StyleMaps`, and the `IfcDecoderStream` export of `@thatopen/fragments/ifc-splitter` (it is still in `@thatopen/fragments`).
+
 ## 3.6.2 (2026-12-09)
 
 ### Features

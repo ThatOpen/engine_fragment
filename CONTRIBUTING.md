@@ -28,7 +28,7 @@ packages/fragments/src/
 │       └── src/              # geometry readers (civil, grids, shells), property processor
 ├── Schema/                   # FlatBuffers-generated TS (don't edit by hand; see `yarn fb`)
 ├── Utils/                    # Shared helpers: edit-types, ifc-relations-map, shells, splitter
-│   └── ifc-splitter/         # Stream-split a large IFC into smaller files
+│   └── ifc-splitter/         # Split a large IFC into smaller files, on top of web-ifc's LineResolver
 └── GeometryEngine/           # Primitive geometry (H-profiles, extrusions)
 ```
 
