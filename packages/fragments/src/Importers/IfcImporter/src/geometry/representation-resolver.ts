@@ -245,6 +245,11 @@ export class RepresentationResolver {
      * doesn't keep every element.
      */
     let source: ContextSource | null = data;
+    /**
+     * Read here because the closures below share one scope: if any of them used
+     * `data`, all of them would keep it after closing.
+     */
+    const failedStart = data.representations.length;
     const read = () => {
       if (!source) {
         throw new Error(
@@ -290,7 +295,7 @@ export class RepresentationResolver {
       })),
       failed: data.failed.map((representation, i) => ({
         ...representation,
-        instances: instancesAt(data.representations.length + i),
+        instances: instancesAt(failedStart + i),
       })),
     };
 

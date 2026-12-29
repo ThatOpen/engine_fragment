@@ -1,5 +1,7 @@
 import { readFile } from "fs/promises";
 import * as path from "path";
+import { setFlagsFromString } from "v8";
+import { runInNewContext } from "vm";
 import * as THREE from "three";
 import {
   afterEach,
@@ -20,6 +22,7 @@ import {
 } from "..";
 import { SingleThreadedFragmentsModel } from "../../../FragmentsModels";
 import type { ShellData } from "../../../Utils";
+import { RepresentationResolver } from "./geometry/representation-resolver";
 import { GeomsFbUtils } from "../../../Utils/shells";
 
 const assetDir = path.resolve(import.meta.dirname, "../../../../../..");
@@ -196,6 +199,46 @@ describe("representationResolver", () => {
     const resolve = () => Promise.reject(error);
     await expect(convert({ resolve })).rejects.toBe(error);
   }, 60_000);
+
+  test("a representation that the resolver keeps doesn't keep the elements", async () => {
+    setFlagsFromString("--expose_gc");
+    const gc = runInNewContext("gc") as () => void;
+    let kept: ImportedRepresentation | undefined;
+    const run = async () => {
+      const resolver = new RepresentationResolver({
+        resolve: async ({ representations }) => {
+          [kept] = representations;
+          expect(Array.from(kept.instances)).toHaveLength(1);
+          return new Map();
+        },
+      });
+      resolver.add({ id: 1, geometry: {} as GeometryData });
+      const instance = {
+        id: 1,
+        color: [1, 1, 1, 1],
+        localTransformID: null,
+      };
+      const items = [
+        {
+          element: { id: 2, type: 0, guid: GUID_A, geometries: [instance] },
+          position: [0, 0, 0],
+          xDirection: [1, 0, 0],
+          yDirection: [0, 1, 0],
+        },
+      ];
+      const data = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+      await resolver.buildGeometries(items, [{ id: 0, data }]);
+      return new WeakRef(items);
+    };
+    const items = await run();
+    // A WeakRef holds its target until the current job is done
+    await new Promise((done) => {
+      setTimeout(done);
+    });
+    gc();
+    expect(kept!.id).toBe(1);
+    expect(items.deref()).toBeUndefined();
+  });
 
   describe("with geometry that could not be read", () => {
     const error = new Error("broken geometry");
