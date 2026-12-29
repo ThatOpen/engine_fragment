@@ -7,13 +7,20 @@ import {
   IfcGeometryInstance,
 } from "./ifc-file-reader";
 import { IfcImporter } from "../..";
+import { GeometryParsingError, type LoadFailure } from "../types";
+
+interface FaceBuffers {
+  position: Float32Array;
+  normals: Float32Array;
+  index: Uint32Array;
+}
 
 export class SpaceBoundaryReader {
   read(
     webIfc: WEBIFC.IfcAPI,
     serializer: IfcImporter,
     onGeometryLoaded: (data: { id: number; geometry: GeometryData }) => void,
-    onGeometryFailed: ((data: { id: number; error: unknown }) => void) | null,
+    onGeometryFailed: ((data: LoadFailure) => void) | null,
     onElementLoaded: (data: {
       element: IfcElement;
       position: number[];
@@ -85,38 +92,38 @@ export class SpaceBoundaryReader {
         }
 
         // Vertices stay in local space (just scaled by units, no transform)
-        const buffers = this.getFaceBuffers(
+        const buffers = this.getFaceBuffers({
           webIfc,
-          surfaceOnRelating.value,
+          boundaryId: id,
+          faceId: surfaceOnRelating.value,
           units,
-        );
+        });
 
-        if (!buffers) {
+        let geometry: GeometryData | GeometryParsingError;
+        if (buffers instanceof GeometryParsingError) {
+          geometry = buffers;
+        } else {
+          try {
+            geometry = GeomsFbUtils.getShellData({
+              ...buffers,
+              raw: false,
+              settings: serializer.geometryProcessSettings,
+            });
+          } catch (cause) {
+            geometry = new GeometryParsingError("invalid", id, { cause });
+          }
+        }
+
+        if (geometry instanceof GeometryParsingError && !onGeometryFailed) {
+          if (geometry.type === "invalid") console.log(geometry);
           continue;
         }
 
-        const { position, normals, index } = buffers;
-
-        let geometryId: number;
-        try {
-          const geometry = GeomsFbUtils.getShellData({
-            position,
-            normals,
-            index,
-            raw: false,
-            settings: serializer.geometryProcessSettings,
-          });
-          geometryId = getNextId();
+        const geometryId = getNextId();
+        if (geometry instanceof GeometryParsingError) {
+          onGeometryFailed!({ id: geometryId, error: geometry });
+        } else {
           onGeometryLoaded({ id: geometryId, geometry });
-        } catch (error) {
-          if (!onGeometryFailed) {
-            console.log(
-              `Fragments: Could not process space boundary geometry for #${id}`,
-            );
-            continue;
-          }
-          geometryId = getNextId();
-          onGeometryFailed({ id: geometryId, error });
         }
 
         const geometryInstance: IfcGeometryInstance = {
@@ -149,20 +156,33 @@ export class SpaceBoundaryReader {
     }
   }
 
-  private getFaceBuffers(webIfc: WEBIFC.IfcAPI, faceId: number, units: number) {
+  /** @returns the buffers of the face, or why it has none. */
+  private getFaceBuffers({
+    webIfc,
+    boundaryId,
+    faceId,
+    units,
+  }: {
+    webIfc: WEBIFC.IfcAPI;
+    boundaryId: number;
+    faceId: number;
+    units: number;
+  }): FaceBuffers | GeometryParsingError {
     const face = webIfc.GetLine(0, faceId);
 
     if (!face.Bounds) {
-      return null;
+      return new GeometryParsingError("unsupported", boundaryId);
     }
 
     const points: THREE.Vector3[] = [];
+    let hasUnsupportedLoop = false;
 
     for (const boundRef of face.Bounds) {
       const bound = webIfc.GetLine(0, boundRef.value);
       const loop = webIfc.GetLine(0, bound.Bound.value);
 
       if (!loop.Polygon) {
+        hasUnsupportedLoop = true;
         continue;
       }
 
@@ -177,7 +197,10 @@ export class SpaceBoundaryReader {
     }
 
     if (points.length < 3) {
-      return null;
+      return new GeometryParsingError(
+        hasUnsupportedLoop ? "unsupported" : "empty",
+        boundaryId,
+      );
     }
 
     // Compute face normal from the first 3 points

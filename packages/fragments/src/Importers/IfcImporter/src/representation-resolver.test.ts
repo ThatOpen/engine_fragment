@@ -14,6 +14,7 @@ import {
   type MockInstance,
 } from "vitest";
 import {
+  GeometryParsingError,
   IfcImporter,
   type GeometryData,
   type ImportedRepresentation,
@@ -241,22 +242,25 @@ describe("representationResolver", () => {
   });
 
   describe("with geometry that could not be read", () => {
-    const error = new Error("broken geometry");
+    const cause = new Error("broken geometry");
+    const invalid = { isParseError: true, type: "invalid", cause };
     const { getShellData } = GeomsFbUtils;
 
     /** Makes one of the geometries of the next conversion fail. */
     const breakGeometry = (position: number) => {
       let count = 0;
       vi.spyOn(GeomsFbUtils, "getShellData").mockImplementation((data) => {
-        if (count++ === position) throw error;
+        if (count++ === position) throw cause;
         return getShellData.call(GeomsFbUtils, data);
       });
     };
 
-    /** The failed representations, with the guids of their instances. */
+    /** Why each representation failed, with the guids of its instances. */
     const readFailed = ({ failed }: ResolveContext) =>
       failed.map((representation) => ({
-        error: representation.error,
+        isParseError: representation.error instanceof GeometryParsingError,
+        type: representation.error.type,
+        cause: representation.error.cause,
         guids: Array.from(representation.instances, ({ guid }) => guid),
       }));
 
@@ -272,6 +276,29 @@ describe("representationResolver", () => {
       return new TextEncoder().encode(text.replace(from, to));
     };
 
+    const boundaryGuid = "0BoundaryAAAAAAAAAAAAA0";
+
+    /** @param loop The points of the boundary's face, out of #201 to #204. */
+    const withSpaceBoundary = (loop: string) =>
+      edit(
+        /ENDSEC;\s*END-ISO/,
+        [
+          "#200=IFCSPACE('0SpaceAAAAAAAAAAAAAAAA0',$,'Space',$,$,#9,$,$,.ELEMENT.,.INTERNAL.,$);",
+          "#201=IFCCARTESIANPOINT((0.,0.,0.));",
+          "#202=IFCCARTESIANPOINT((1000.,0.,0.));",
+          "#203=IFCCARTESIANPOINT((1000.,0.,1000.));",
+          "#204=IFCCARTESIANPOINT((0.,0.,1000.));",
+          `#205=IFCPOLYLOOP(${loop});`,
+          "#206=IFCFACEOUTERBOUND(#205,.T.);",
+          "#207=IFCPLANE(#2);",
+          "#208=IFCFACESURFACE((#206),#207,.T.);",
+          "#209=IFCCONNECTIONSURFACEGEOMETRY(#208,$);",
+          `#210=IFCRELSPACEBOUNDARY2NDLEVEL('${boundaryGuid}',$,$,$,#200,#102,#209,.PHYSICAL.,.INTERNAL.,$,$);`,
+          "ENDSEC;",
+          "END-ISO",
+        ].join("\n"),
+      );
+
     let log: MockInstance<typeof console.log>;
 
     beforeEach(() => {
@@ -285,8 +312,9 @@ describe("representationResolver", () => {
     test("logs it without a resolver, and leaves it out of the model", async () => {
       breakGeometry(0);
       const withoutResolver = await convert();
-      const message = expect.stringContaining("Problematic geometry");
-      expect(log).toHaveBeenCalledWith(message);
+      expect(log).toHaveBeenCalledWith(
+        new GeometryParsingError("invalid", 47, { cause }),
+      );
 
       log.mockClear();
       breakGeometry(0);
@@ -297,11 +325,37 @@ describe("representationResolver", () => {
           return new Map();
         },
       });
-      expect(log).not.toHaveBeenCalledWith(message);
-      expect(failed).toEqual([{ error, guids: [GUID_A] }]);
+      expect(log).not.toHaveBeenCalled();
+      expect(failed).toEqual([{ ...invalid, guids: [GUID_A] }]);
       expect(Buffer.from(leftOut).equals(Buffer.from(withoutResolver))).toBe(
         true,
       );
+    }, 60_000);
+
+    test("logs the id of each geometry without a resolver", async () => {
+      const message = (id: number) =>
+        new GeometryParsingError("invalid", id, { cause }).message;
+      const logged = () =>
+        log.mock.calls.map(([entry]) =>
+          entry instanceof Error ? entry.message : entry,
+        );
+
+      // Plate B is an instance of the shape of plate A
+      breakGeometry(0);
+      await convert(undefined, {
+        bytes: edit(/(#105=IFCMAPPEDITEM\()#89/, "$1#49"),
+      });
+      expect(logged()).toEqual([message(47), message(47)]);
+
+      // Plate B has a shape of its own, with the points of plate A
+      log.mockClear();
+      breakGeometry(0);
+      const text = new TextDecoder().decode(bytes);
+      const [, points] = text.match(/#10=(IFCCARTESIANPOINTLIST3D.*)/)!;
+      await convert(undefined, {
+        bytes: edit(/#50=IFCCARTESIANPOINTLIST3D.*/, `#50=${points}`),
+      });
+      expect(logged()).toEqual([message(47), message(87)]);
     }, 60_000);
 
     test("stores the geometry that the resolver replaces it with", async () => {
@@ -362,7 +416,7 @@ describe("representationResolver", () => {
           },
           { bytes: input() },
         );
-        expect(failed).toEqual([{ error, guids: [GUID_A, GUID_B] }]);
+        expect(failed).toEqual([{ ...invalid, guids: [GUID_A, GUID_B] }]);
         const [plateA, plateB] = readPlates(`replaced ${name}`, replaced);
         expect(plateA.representationId).toBe(plateB.representationId);
         expect(plateA.corners).not.toEqual(plateB.corners);
@@ -370,26 +424,129 @@ describe("representationResolver", () => {
       60_000,
     );
 
-    test("gives those of space boundaries", async () => {
-      const guid = "0BoundaryAAAAAAAAAAAAA0";
-      const data = edit(
-        /ENDSEC;\s*END-ISO/,
-        [
-          "#200=IFCSPACE('0SpaceAAAAAAAAAAAAAAAA0',$,'Space',$,$,#9,$,$,.ELEMENT.,.INTERNAL.,$);",
-          "#201=IFCCARTESIANPOINT((0.,0.,0.));",
-          "#202=IFCCARTESIANPOINT((1000.,0.,0.));",
-          "#203=IFCCARTESIANPOINT((1000.,0.,1000.));",
-          "#204=IFCCARTESIANPOINT((0.,0.,1000.));",
-          "#205=IFCPOLYLOOP((#201,#202,#203,#204));",
-          "#206=IFCFACEOUTERBOUND(#205,.T.);",
-          "#207=IFCPLANE(#2);",
-          "#208=IFCFACESURFACE((#206),#207,.T.);",
-          "#209=IFCCONNECTIONSURFACEGEOMETRY(#208,$);",
-          `#210=IFCRELSPACEBOUNDARY2NDLEVEL('${guid}',$,$,$,#200,#102,#209,.PHYSICAL.,.INTERNAL.,$,$);`,
-          "ENDSEC;",
-          "END-ISO",
-        ].join("\n"),
+    describe("because it is empty", () => {
+      const empty = { isParseError: true, type: "empty", cause: undefined };
+
+      /** Both plates are instances of a shape without any faces. */
+      const emptyPlates = () => {
+        const text = new TextDecoder()
+          .decode(bytes)
+          .replace(/#47=.*/, "#47=IFCPOLYGONALFACESET(#10,.T.,(),$);")
+          .replace(/(#105=IFCMAPPEDITEM\()#89/, "$1#49");
+        return new TextEncoder().encode(text);
+      };
+
+      test("gives it once, with every instance", async () => {
+        let failed: ReturnType<typeof readFailed> = [];
+        let geometry: GeometryData;
+        await convert({
+          resolve: async ({ representations }) => {
+            geometry = representations[0].geometry;
+            return new Map();
+          },
+        });
+        const replaced = await convert(
+          {
+            resolve: async (context) => {
+              failed = readFailed(context);
+              return new Map(
+                context.failed.map(({ id }) => [id, { geometry }]),
+              );
+            },
+          },
+          { bytes: emptyPlates() },
+        );
+        expect(failed).toEqual([{ ...empty, guids: [GUID_A, GUID_B] }]);
+        expect(log).not.toHaveBeenCalled();
+        const [plateA, plateB] = readPlates("replaced empty", replaced);
+        expect(plateA.representationId).toBe(plateB.representationId);
+        // Plate B is 300 mm from plate A, along the Y axis of the file
+        const movedA = plateA.corners.map((corner) => {
+          const [x, y, z] = corner.split(",").map(Number);
+          return [x, y, z - 3000].join();
+        });
+        expect(plateB.corners).toEqual(movedA.sort());
+      }, 60_000);
+
+      test("leaves it out of the model if the resolver does", async () => {
+        const leftOut = await convert(
+          { resolve: async () => new Map() },
+          { bytes: emptyPlates() },
+        );
+        const model = new SingleThreadedFragmentsModel("empty", leftOut);
+        expect(model.getItemsIdsWithGeometry()).toHaveLength(0);
+      }, 60_000);
+
+      test("gives that of rebars", async () => {
+        const data = edit(
+          /ENDSEC;\s*END-ISO/,
+          [
+            "#200=IFCCARTESIANPOINT((0.,0.,0.));",
+            "#201=IFCPOLYLINE((#200,#200));",
+            "#202=IFCSWEPTDISKSOLID(#201,10.,$,$,$);",
+            "#203=IFCSHAPEREPRESENTATION(#3,'Body','AdvancedSweptSolid',(#202));",
+            "#204=IFCPRODUCTDEFINITIONSHAPE($,$,(#203));",
+            "#205=IFCREINFORCINGBAR('0RebarAAAAAAAAAAAAAAAA0',$,'Bar',$,$,#9,#204,$,$,$,$,$,$,$);",
+            "ENDSEC;",
+            "END-ISO",
+          ].join("\n"),
+        );
+        let failed: ReturnType<typeof readFailed> = [];
+        await convert(
+          {
+            resolve: async (context) => {
+              failed = readFailed(context);
+              return new Map();
+            },
+          },
+          { bytes: data },
+        );
+        expect(failed).toEqual([
+          { ...empty, guids: ["0RebarAAAAAAAAAAAAAAAA0"] },
+        ]);
+      }, 60_000);
+
+      test("gives that of space boundaries", async () => {
+        let failed: ReturnType<typeof readFailed> = [];
+        await convert(
+          {
+            resolve: async (context) => {
+              failed = readFailed(context);
+              return new Map();
+            },
+          },
+          { bytes: withSpaceBoundary("(#201,#202)"), spaceBoundaries: true },
+        );
+        expect(failed).toEqual([{ ...empty, guids: [boundaryGuid] }]);
+      }, 60_000);
+    });
+
+    test("tells apart the kinds of geometry that are not supported", async () => {
+      const text = new TextDecoder()
+        .decode(withSpaceBoundary("(#201,#202,#203,#204)"))
+        .replace(/#208=.*/, "#208=IFCCURVEBOUNDEDPLANE(#207,#205,());");
+      let failed: ReturnType<typeof readFailed> = [];
+      await convert(
+        {
+          resolve: async (context) => {
+            failed = readFailed(context);
+            return new Map();
+          },
+        },
+        { bytes: new TextEncoder().encode(text), spaceBoundaries: true },
       );
+      expect(failed).toEqual([
+        {
+          isParseError: true,
+          type: "unsupported",
+          cause: undefined,
+          guids: [boundaryGuid],
+        },
+      ]);
+    }, 60_000);
+
+    test("gives those of space boundaries", async () => {
+      const data = withSpaceBoundary("(#201,#202,#203,#204)");
       // The two plates are read before it
       breakGeometry(2);
       let failed: ReturnType<typeof readFailed> = [];
@@ -402,9 +559,9 @@ describe("representationResolver", () => {
         },
         { bytes: data, spaceBoundaries: true },
       );
-      expect(failed).toEqual([{ error, guids: [guid] }]);
+      expect(failed).toEqual([{ ...invalid, guids: [boundaryGuid] }]);
       const model = new SingleThreadedFragmentsModel("boundary", replaced);
-      const ids = model.getLocalIdsByGuids([GUID_A, guid]) as number[];
+      const ids = model.getLocalIdsByGuids([GUID_A, boundaryGuid]) as number[];
       const [[plate], [boundary]] = model.getItemsGeometry(ids);
       expect(boundary.representationId).toBe(plate.representationId);
     }, 60_000);

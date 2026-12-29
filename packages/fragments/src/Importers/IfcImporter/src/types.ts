@@ -36,7 +36,7 @@ export interface BaseRepresentation {
   /**
    * Area (m²) and volume (m³) of the mesh. Unlike the bounding box, they don't
    * change when the geometry is rotated. Only set for shells read from element
-   * meshes, so not for swept disks (rebars) or space boundaries.
+   * meshes, so not for swept disks (rebars), space boundaries or empty geometry.
    */
   metrics?: { area: number; volume: number };
 }
@@ -47,10 +47,48 @@ export interface LoadedRepresentation extends BaseRepresentation {
   geometry: GeometryData;
 }
 
-/** A representation whose geometry could not be read. */
+/**
+ * Why a geometry could not be parsed:
+ * - `empty`: it has no triangles.
+ * - `unsupported`: the importer can't read this kind of geometry.
+ * - `invalid`: reading it threw. What was thrown is the `cause` of the error.
+ */
+export type GeometryParsingErrorType = "empty" | "unsupported" | "invalid";
+
+const GEOMETRY_PARSING_MESSAGES: Record<GeometryParsingErrorType, string> = {
+  empty: "is empty",
+  unsupported: "is of a kind that is not supported",
+  invalid: "could not be read",
+};
+
+/** Says why a geometry could not be parsed. Act on its {@link type}. */
+export class GeometryParsingError extends Error {
+  readonly type: GeometryParsingErrorType;
+
+  /**
+   * The id in the file of the geometry or, for a space boundary, of the
+   * boundary.
+   */
+  readonly expressId: number;
+
+  constructor(
+    type: GeometryParsingErrorType,
+    expressId: number,
+    options?: { cause: unknown },
+  ) {
+    super(
+      `Fragments: The geometry of #${expressId} ${GEOMETRY_PARSING_MESSAGES[type]}`,
+      options,
+    );
+    this.name = "GeometryParsingError";
+    this.type = type;
+    this.expressId = expressId;
+  }
+}
+
+/** A representation whose geometry could not be parsed. */
 export interface LoadFailure extends BaseRepresentation {
-  /** What was thrown. */
-  error: unknown;
+  error: GeometryParsingError;
 }
 
 /** A {@link LoadedRepresentation} with its instances, known once all the geometry has been read. */
@@ -75,8 +113,7 @@ export interface ResolveContext {
   representations: readonly ImportedRepresentation[];
   /**
    * The representations that need a geometry from the resolver. Those it leaves
-   * out are missing from the output model. They are logged only when there is
-   * no resolver.
+   * out are missing from the output model. They are not logged.
    */
   failed: readonly FailedRepresentation[];
 }

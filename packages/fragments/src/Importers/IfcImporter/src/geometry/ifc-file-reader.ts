@@ -7,7 +7,12 @@ import * as TFB from "../../../../Schema";
 import { CivilReader } from "./ifc/civil-reader";
 import { AlignmentData, GridData } from "../../../../FragmentsModels";
 import { IfcImporter } from "../..";
-import { LoadedRepresentation, LoadFailure, ProcessData } from "../types";
+import {
+  GeometryParsingError,
+  LoadedRepresentation,
+  LoadFailure,
+  ProcessData,
+} from "../types";
 import { GridReader, GridReadError } from "./grid-reader";
 import { SpaceBoundaryReader } from "./space-boundary-reader";
 import { Hasher } from "./geometry-hash";
@@ -114,8 +119,11 @@ export class IfcFileReader {
   private _previousGeometriesScales = new Map<number, string>();
   private _previousLocalTransforms = new Map<string, IfcLocalTransform>();
 
-  private _problematicGeometries = new Set<number>();
-  private _problematicGeometriesHashes = new Set<string>();
+  private _problematicGeometries = new Map<number, GeometryParsingError>();
+  private _problematicGeometriesHashes = new Map<
+    string,
+    GeometryParsingError
+  >();
 
   private _coordinatesInitialized = false;
 
@@ -165,8 +173,9 @@ export class IfcFileReader {
   onGeometryLoaded: (data: LoadedRepresentation) => void = () => {};
 
   /**
-   * Takes the geometries that can't be read. Elements then keep their instances
-   * of them. When it isn't set, they are logged and removed from the elements.
+   * Takes the geometries that can't be parsed, once each. Elements then keep
+   * their instances of them. When it isn't set, they are removed from the
+   * elements.
    */
   onGeometryFailed: ((data: LoadFailure) => void) | null = null;
 
@@ -583,10 +592,17 @@ export class IfcFileReader {
 
     const buffers = this.getGeometryBuffers(modelID, geometryRef);
     if (buffers === null) {
-      // console.log(`Fragments: Zero length geometry: ${geometryData.id}`);
-      element.geometries.pop();
-      this._problematicGeometries.add(geometryData.id);
       geometry.delete();
+      const error = new GeometryParsingError(
+        "empty",
+        geometryRef.geometryExpressID,
+      );
+      if (this.onGeometryFailed) {
+        this.addEmptyInstance(geometryData, error, this.onGeometryFailed);
+        return;
+      }
+      element.geometries.pop();
+      this._problematicGeometries.set(geometryData.id, error);
       return;
     }
 
@@ -645,10 +661,11 @@ export class IfcFileReader {
     const transformArray = geometryRef.flatTransformation;
     const { units } = this.removeScale(transformArray);
 
-    if (this._problematicGeometries.has(geometryRef.geometryExpressID)) {
-      console.log(
-        `Fragments: Problematic geometry: ${geometryRef.geometryExpressID}`,
-      );
+    const knownError = this._problematicGeometries.get(
+      geometryRef.geometryExpressID,
+    );
+    if (knownError) {
+      console.log(knownError.message);
       return;
     }
 
@@ -709,9 +726,21 @@ export class IfcFileReader {
 
     const buffers = this.getGeometryBuffers(modelID, geometryRef);
     if (buffers === null) {
-      // console.log(`Fragments: Zero length geometry: ${geometryData.id}`);
+      const error = new GeometryParsingError(
+        "empty",
+        geometryRef.geometryExpressID,
+      );
+      if (this.onGeometryFailed) {
+        this.getLocalTransform(
+          elementTransform,
+          transformWithoutScale,
+          geometryData,
+        );
+        this.addEmptyInstance(geometryData, error, this.onGeometryFailed);
+        return;
+      }
       element.geometries.pop();
-      this._problematicGeometries.add(geometryData.id);
+      this._problematicGeometries.set(geometryData.id, error);
       return;
     }
 
@@ -799,11 +828,16 @@ export class IfcFileReader {
 
     const hash = `${vertexCount}-${triangleCount}-${hashAreaSum}-${hashBigArea}-${hashVolume}-${cx}-${cy}-${cz}-${minX}-${minY}-${minZ}-${maxX}-${maxY}-${maxZ}-${vertexKey}`;
 
-    if (this._problematicGeometriesHashes.has(hash)) {
-      console.log(`Fragments: Problematic geometry: ${geometryData.id}`);
+    const originalError = this._problematicGeometriesHashes.get(hash);
+    if (originalError) {
+      const error = new GeometryParsingError(
+        originalError.type,
+        geometryRef.geometryExpressID,
+        { cause: originalError.cause },
+      );
+      console.log(error.message);
       element.geometries.pop();
-      this._problematicGeometries.add(geometryData.id);
-      this._problematicGeometriesHashes.add(hash);
+      this._problematicGeometries.set(geometryData.id, error);
       return;
     }
 
@@ -850,7 +884,12 @@ export class IfcFileReader {
           geometry: geomData,
           metrics: { area: areaSum, volume },
         });
-      } catch (error) {
+      } catch (cause) {
+        const error = new GeometryParsingError(
+          "invalid",
+          geometryRef.geometryExpressID,
+          { cause },
+        );
         if (this.onGeometryFailed) {
           this.onGeometryFailed({
             id: geometryData.id,
@@ -859,12 +898,29 @@ export class IfcFileReader {
           });
           return;
         }
-        console.log(`Fragments: Problematic geometry: ${geometryData.id}`);
+        console.log(error);
         element.geometries.pop();
-        this._problematicGeometries.add(geometryData.id);
-        this._problematicGeometriesHashes.add(hash);
+        this._problematicGeometries.set(geometryData.id, error);
+        this._problematicGeometriesHashes.set(hash, error);
       }
     }
+  }
+
+  /**
+   * Keeps an instance of a geometry that web-ifc returns empty, and reports the
+   * geometry on its first use. All its instances share the id from the file, as
+   * there are no vertices that a different scale could change.
+   */
+  private addEmptyInstance(
+    instance: IfcGeometryInstance,
+    error: GeometryParsingError,
+    onGeometryFailed: (data: LoadFailure) => void,
+  ) {
+    const id = error.expressId;
+    instance.id = id;
+    if (this._previousGeometriesIDs.has(id)) return;
+    this._previousGeometriesIDs.set(id, id);
+    onGeometryFailed({ id, error });
   }
 
   private getScaleHash(units: THREE.Vector3) {
