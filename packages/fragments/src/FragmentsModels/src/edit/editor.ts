@@ -340,6 +340,7 @@ export class Editor {
   /**
    * Internal method to update the specified Fragments model. Do not use this method directly.
    * @param modelId - The ID of the model to update.
+   * @internal
    */
   async _update(modelId: string) {
     await this._editHelper._update(modelId);

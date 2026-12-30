@@ -120,6 +120,7 @@ export class FragmentsConnection extends Connection {
   /**
    * Internal: records the setup of a model until it ends (well or not).
    * Called by `FragmentsModel._setup`. Don't use this directly.
+   * @internal
    */
   _trackSetup(modelId: string, setup: Promise<unknown>) {
     this._settingUp.set(modelId, setup);

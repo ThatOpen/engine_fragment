@@ -32,6 +32,7 @@
     "excludeNotDocumented": true,
     "excludePrivate": true,
     "excludeProtected": true,
+    "excludeInternal": true,
     "excludeReferences": true
   }
 }

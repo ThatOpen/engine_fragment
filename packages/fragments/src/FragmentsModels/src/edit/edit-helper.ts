@@ -201,6 +201,10 @@ export class EditHelper {
     return model._selectRequest(index);
   }
 
+  /**
+   * Refreshes the delta models of the specified Fragments model.
+   * @internal
+   */
   async _update(modelId: string) {
     const models = this._deltaModels[modelId];
     if (models) {

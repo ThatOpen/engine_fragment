@@ -62,6 +62,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * The connection to the threads that handle the model data.
+   * @internal
    */
   readonly threads: FragmentsConnection;
 
@@ -1155,6 +1156,10 @@ export class FragmentsModel implements IFragmentsModel<true> {
     return this._sequenceManager.getSequenced(this, result, fromItems, inputs);
   }
 
+  /**
+   * Handles a message the worker sent for this model.
+   * @internal
+   */
   async handleRequest(request: any) {
     await this._meshManager.requests.handleRequest(this._meshManager, request);
   }
@@ -1162,6 +1167,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * Internal method to call a method of the model on its worker. Don't use
    * this directly.
+   * @internal
    */
   _invoke(method: string, args?: any[]) {
     // A call made while the model is being set up waits in the connection
@@ -1172,33 +1178,60 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * Internal method to get the delta model holding this model's edits, if
    * it is loaded. Don't use this directly.
+   * @internal
    */
   _getDeltaModel() {
     if (this.deltaModelId === null) return undefined;
     return this._meshManager.list.get(this.deltaModelId);
   }
 
+  /**
+   * Gets the raw data of the given items, with pending edits applied. App
+   * code should use {@link Editor.getElements}.
+   * @internal
+   */
   _getElements(localIds: Iterable<number>) {
     return this._editManager.getElements(this, localIds);
   }
 
   /**
-   * Fast snap-only fetch keyed by **itemId**. See
-   * `EditManager.getItemSnapData`. Internal — picker / SnapResolver
-   * consume this. App code should keep using `_getElements` (localId).
+   * Gets the geometry of one item that is needed to snap to it: its samples,
+   * transforms and shell representations, without materials. It looks the item
+   * up directly instead of scanning every sample of the model, so it stays
+   * fast on big models.
+   *
+   * @param itemId - The internal `itemId` of the item, as GPU pickers read it
+   * from the per-vertex `id` attribute. This is not its `localId`; use
+   * {@link getLocalIdsFromItemIds} to translate it.
+   * @returns The data of the item, or `null` if it has no shells (e.g. items
+   * made only of lines).
    */
-  _getItemSnapData(itemId: number) {
+  getItemSnapData(itemId: number) {
     return this._editManager.getItemSnapData(this, itemId);
   }
 
   /**
+   * @deprecated Use {@link getItemSnapData} instead.
+   * @internal
+   */
+  _getItemSnapData(itemId: number) {
+    return this.getItemSnapData(itemId);
+  }
+
+  /**
    * Internal method to finish processing. Don't use this directly.
+   * @internal
    */
   _finishProcessing() {
     this._isProcessing = false;
     this.onViewUpdated.trigger(this);
   }
 
+  /**
+   * Marks this model as the delta model holding the edits of another one.
+   * @param modelId - The ID of the edited model.
+   * @internal
+   */
   _setDeltaModel(modelId: string) {
     this.object.userData[FragmentsModel._deltaModelId] = true;
     this._parentModelId = modelId;
@@ -1206,6 +1239,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Internal method to refresh the view of the model. You shouldn't call this directly. Instead, use {@link FragmentsModels.update}.
+   * @internal
    */
   async _refreshView(force = false) {
     if (this.frozen) return;
@@ -1226,6 +1260,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Internal method to set up the model. Don't use this directly.
+   * @internal
    */
   async _setup(
     data: ArrayBuffer | Uint8Array,
@@ -1247,6 +1282,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * Internal method to edit the model. Don't use this directly.
    * @param requests - The requests to edit the model.
+   * @internal
    */
   _edit(requests: EditRequest[]) {
     return this._editManager.edit(this, requests);
@@ -1254,6 +1290,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Internal method to reset the model. Don't use this directly.
+   * @internal
    */
   _reset() {
     return this._editManager.reset(this);
@@ -1261,6 +1298,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Internal method to save the model. Don't use this directly.
+   * @internal
    */
   _save() {
     return this._editManager.save(this);
@@ -1268,6 +1306,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Internal method to get the requests of the model. Don't use this directly.
+   * @internal
    */
   _getRequests() {
     return this._editManager.getRequests(this);
@@ -1277,6 +1316,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Internal method to get the requests added since an earlier call. Don't use this directly.
    * @param from - The `count` the earlier call returned.
    * @param generation - The `generation` the earlier call returned.
+   * @internal
    */
   _getRequestsSince(from: number, generation: number) {
     return this._editManager.getRequestsSince(this, from, generation);
@@ -1285,6 +1325,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * Internal method to set the requests of the model. Don't use this directly.
    * @param data - The data to set the requests of the model.
+   * @internal
    */
   _setRequests(data: {
     requests?: EditRequest[];
@@ -1296,6 +1337,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   /**
    * Internal method to select a request of the model. Don't use this directly.
    * @param index - The index of the request to select.
+   * @internal
    */
   _selectRequest(index: number) {
     return this._editManager.selectRequest(this, index);
