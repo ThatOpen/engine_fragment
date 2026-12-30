@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 import * as THREE from "three";
-// @ts-ignore
 import earcut from "earcut";
 import { FaceUtils } from "./face-utils";
 

@@ -255,10 +255,9 @@ export class LodHelper {
 
   private static setupFinish(
     onFinish: (() => void) | undefined,
-    dataBuffer: THREE.InstancedInterleavedBuffer | null,
+    dataBuffer: THREE.InstancedInterleavedBuffer,
   ) {
     if (onFinish) {
-      // @ts-ignore
       dataBuffer.onUploadCallback = onFinish;
     }
   }
@@ -269,7 +268,8 @@ export class LodHelper {
     data: Float32Array,
     itemLast: THREE.InterleavedBufferAttribute,
   ) {
-    if (!itemFirst) {
+    // None yet, or one of another size: the attributes need a new one
+    if (!dataBuffer) {
       dataBuffer = new THREE.InstancedInterleavedBuffer(data, 6, 1);
       itemFirst = new THREE.InterleavedBufferAttribute(dataBuffer, 3, 0);
       itemLast = new THREE.InterleavedBufferAttribute(dataBuffer, 3, 3);

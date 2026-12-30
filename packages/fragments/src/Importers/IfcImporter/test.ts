@@ -87,7 +87,6 @@ const run = async (serialize: boolean) => {
     // console.log(newSize < previousSize ? "New file is lower in size" : "Old file is lower in size")
 
     // const blob2 = new Blob([bytes], { type: "application/octet-stream" });
-    // @ts-ignore
     // const path = URL.createObjectURL(blob2);
 
     // Download the file

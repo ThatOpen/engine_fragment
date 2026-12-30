@@ -1,7 +1,5 @@
 import { AnyTileBasicData, TileBasicData } from "../types";
 import { limitOf2Bytes, ObjectClass } from "../../../model/model-types";
-// @ts-ignore
-import { earcut } from "../../../utils/geometry/earcut";
 import {
   BigShellHole,
   BigShellProfile,

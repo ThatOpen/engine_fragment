@@ -25,4 +25,16 @@ describe("LOD line instance count", () => {
     LodHelper.setLodBuffer(geometry, new Float32Array(12));
     expect(geometry.instanceCount).toBe(0);
   });
+
+  it("follows a buffer of another size set on the same geometry", () => {
+    const geometry = new LODGeometry();
+    LodHelper.setLodBuffer(geometry, new Float32Array(segment(1)));
+    const data = new Float32Array([...segment(1), ...segment(2)]);
+    const onFinish = () => {};
+    LodHelper.setLodBuffer(geometry, data, onFinish);
+    const { data: buffer } = geometry.getItemFirst();
+    expect(buffer.array).toBe(data);
+    expect(buffer.onUploadCallback).toBe(onFinish);
+    expect(geometry.instanceCount).toBe(2);
+  });
 });

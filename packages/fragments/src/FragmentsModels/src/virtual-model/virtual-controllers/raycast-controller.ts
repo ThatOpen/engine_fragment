@@ -199,7 +199,6 @@ export class RaycastController {
 
     for (const [, geometries] of geomCache) {
       for (const geometry of geometries) {
-        // @ts-ignore three-mesh-bvh prototype augmentation
         geometry.disposeBoundsTree?.();
         geometry.dispose();
       }
@@ -287,7 +286,6 @@ export class RaycastController {
         "position",
         new THREE.BufferAttribute(geometryData.positionBuffer, 3),
       );
-      // @ts-ignore three-mesh-bvh prototype augmentation
       geometry.computeBoundsTree();
       geometries.push(geometry);
     });
@@ -329,8 +327,8 @@ export class RaycastController {
     planes: THREE.Plane[],
   ): boolean {
     let hit = false;
-    // @ts-ignore three-mesh-bvh prototype augmentation
-    geometry.boundsTree.shapecast({
+    // The geometries come with their tree computed
+    geometry.boundsTree!.shapecast({
       intersectsBounds: (box: THREE.Box3) => CameraUtils.collides(box, planes),
       intersectsTriangle: (tri: THREE.Triangle) => {
         if (this.triangleIntersectsFrustum(tri, planes)) {

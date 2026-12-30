@@ -65,9 +65,7 @@ world.camera.controls.addEventListener("rest", async () => {
   We will also define a disk bounding box and a disk geometry to use in some of the edits we'll make later.
 */
 
-// @ts-ignore
 const diskBbox = [0, 0, 0, 1, 1, 1];
-// @ts-ignore
 const diskGeometry: FRAGS.RawShell = {
   points: [
     [0, 0, 0],

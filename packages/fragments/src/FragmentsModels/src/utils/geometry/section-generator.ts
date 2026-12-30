@@ -1,6 +1,5 @@
 import * as THREE from "three";
 
-// @ts-ignore
 import earcut from "earcut";
 
 // TODO: Fix for horizontal sections
@@ -46,13 +45,10 @@ export class SectionGenerator {
         continue;
       }
 
-      // @ts-ignore
       if (!mesh.geometry.boundsTree) {
-        // @ts-ignore
         mesh.geometry.computeBoundsTree();
       }
 
-      // @ts-ignore
       if (!mesh.geometry.boundsTree) {
         throw new Error(
           "Fragments: Bounds tree not found for edges generation.",
@@ -532,13 +528,12 @@ export class SectionGenerator {
   }
 
   private shapecast(mesh: THREE.Mesh, posAttr: any, index: number) {
-    // @ts-ignore
-    mesh.geometry.boundsTree.shapecast({
+    // createEdges, the only caller, makes sure that the tree exists
+    mesh.geometry.boundsTree!.shapecast({
       intersectsBounds: (box: any) => {
         return this._localPlane.intersectsBox(box) as any;
       },
 
-      // @ts-ignore
       intersectsTriangle: (tri: any) => {
         // check each triangle edge to see if it intersects with the plane. If so then
         // add it to the list of segments.
