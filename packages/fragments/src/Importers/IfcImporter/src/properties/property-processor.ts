@@ -33,6 +33,8 @@ export class IfcPropertyProcessor {
   // reachable by more than one relation (e.g. an alignment aggregated to the
   // project and also referenced by a bridge) is listed once, not duplicated.
   private _spatialVisited = new Set<number>();
+  /** Category of the items that can be in the spatial structure, by express ID. */
+  private _spatialCategories = new Map<number, string>();
   private _guids: string[] = [];
   private _guidsItems: number[] = [];
   private _uniqueAttributes = new Set<string>();
@@ -931,6 +933,31 @@ export class IfcPropertyProcessor {
     }
   }
 
+  /**
+   * Finds the category of each item that can be reached from the roots.
+   * @remarks Only of those, and not of all items: most are property values,
+   * and a Map cannot hold more than 2^24 entries.
+   */
+  private findSpatialCategories(roots: number[], inverseAttributes: string[]) {
+    const reachable = new Set(roots);
+    // A Set also iterates over what is added to it meanwhile.
+    for (const id of reachable) {
+      for (const attrName of inverseAttributes) {
+        const relations = this._relationsMap[id]?.[attrName];
+        if (!relations) continue;
+        for (const relatedID of relations) reachable.add(relatedID);
+      }
+    }
+
+    const categories = new Map<number, string>();
+    for (let i = 0; i < this.expressIDs.length; i++) {
+      const id = this.expressIDs[i];
+      if (!reachable.has(id) || categories.has(id)) continue;
+      categories.set(id, this.classes[i]);
+    }
+    return categories;
+  }
+
   private getEntityDecomposition(
     expressID: number,
     inverseAttributes: string[],
@@ -944,9 +971,7 @@ export class IfcPropertyProcessor {
       const entityGroups: { [type: string]: number[] } = {};
       for (const relatedID of relations) {
         if (this._spatialVisited.has(relatedID)) continue;
-        const entityIndex = this.expressIDs.indexOf(relatedID);
-        if (entityIndex === -1) continue;
-        const entityClass = this.classes[entityIndex];
+        const entityClass = this._spatialCategories.get(relatedID);
         if (!entityClass) continue;
         this._spatialVisited.add(relatedID);
         if (!entityGroups[entityClass]) entityGroups[entityClass] = [];
@@ -991,22 +1016,27 @@ export class IfcPropertyProcessor {
     // The project roots are the entry points; mark them visited so a stray
     // reference back to them can't re-nest the whole tree.
     this._spatialVisited = new Set<number>(classEntities);
+    // Beyond the classic containment/aggregation relations, we follow:
+    //   - ReferencesElements (IfcRelReferencedInSpatialStructure): IFC4x3
+    //     alignments attach to the spatial element (e.g. IfcBridge) by
+    //     reference, not containment, so this is how IfcAlignment is reached.
+    //   - IsNestedBy (IfcRelNests): IfcAlignment nests its
+    //     IfcAlignmentHorizontal / IfcAlignmentVertical / IfcReferent, and
+    //     those nest their segments, via IfcRelNests.
+    // Without both, alignment layouts were absent from getSpatialStructure()
+    // even though the items exist in the model (issue #743).
+    const inverseAttributes = [
+      "IsDecomposedBy",
+      "ContainsElements",
+      "ReferencesElements",
+      "IsNestedBy",
+    ];
+    this._spatialCategories = this.findSpatialCategories(
+      classEntities,
+      inverseAttributes,
+    );
     const childrenOffsets = classEntities.map((id) =>
-      // Beyond the classic containment/aggregation relations, we follow:
-      //   - ReferencesElements (IfcRelReferencedInSpatialStructure): IFC4x3
-      //     alignments attach to the spatial element (e.g. IfcBridge) by
-      //     reference, not containment, so this is how IfcAlignment is reached.
-      //   - IsNestedBy (IfcRelNests): IfcAlignment nests its
-      //     IfcAlignmentHorizontal / IfcAlignmentVertical / IfcReferent, and
-      //     those nest their segments, via IfcRelNests.
-      // Without both, alignment layouts were absent from getSpatialStructure()
-      // even though the items exist in the model (issue #743).
-      this.getEntityDecomposition(id, [
-        "IsDecomposedBy",
-        "ContainsElements",
-        "ReferencesElements",
-        "IsNestedBy",
-      ]),
+      this.getEntityDecomposition(id, inverseAttributes),
     );
 
     const categoryOffset = this._builder.createSharedString("IFCPROJECT");
@@ -1029,6 +1059,8 @@ export class IfcPropertyProcessor {
     this._guidsItems = [];
     this._attributesOffsets = [];
     this._relationsMap = {};
+    this._spatialVisited.clear();
+    this._spatialCategories.clear();
     this._uniqueAttributes.clear();
     this._uniqueRelNames.clear();
     (this.expressIDs as any) = [];
