@@ -86,3 +86,45 @@ describe("SectionGenerator fills (issue #371)", () => {
     expect(b.holes).toEqual([]);
   });
 });
+
+describe("SectionGenerator edges", () => {
+  /** Edges of the meshes cut at z = 0, as a list of [x, y, z] points. */
+  function edges(meshes: THREE.Mesh[]) {
+    const generator = new SectionGenerator();
+    generator.plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+    const posAttr = new THREE.BufferAttribute(new Float32Array(600), 3);
+    const { index, indexes } = generator.createEdges({ meshes, posAttr });
+    const points = Array.from({ length: index }, (_, i) =>
+      new THREE.Vector3().fromBufferAttribute(posAttr, i),
+    );
+    return { points, indexes };
+  }
+
+  test("cuts every mesh that shares a geometry where that mesh is", () => {
+    const geometry = new THREE.BoxGeometry(2, 2, 2);
+    const meshes = [0, 10].map((x) => {
+      const mesh = new THREE.Mesh(geometry);
+      mesh.position.x = x;
+      mesh.updateMatrixWorld();
+      return mesh;
+    });
+    const { points, indexes } = edges(meshes);
+
+    expect(indexes).toHaveLength(2);
+    const [first, second] = [
+      points.slice(0, indexes[0]),
+      points.slice(indexes[0]),
+    ].map((list) => new THREE.Box3().setFromPoints(list));
+    expect(first.min.toArray()).toEqual([-1, -1, 0]);
+    expect(first.max.toArray()).toEqual([1, 1, 0]);
+    expect(second.min.toArray()).toEqual([9, -1, 0]);
+    expect(second.max.toArray()).toEqual([11, 1, 0]);
+  });
+
+  test("leaves out a mesh that the plane misses", () => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    mesh.position.z = 5;
+    mesh.updateMatrixWorld();
+    expect(edges([mesh])).toEqual({ points: [], indexes: [] });
+  });
+});
