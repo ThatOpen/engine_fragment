@@ -22,7 +22,9 @@ import {
   VirtualModelConfig,
 } from "./model-types";
 
+import { Cloned } from "../multithreading/cloned";
 import { FragmentsConnection } from "../multithreading/fragments-connection";
+import type { RemoteMethods } from "../multithreading/remote-methods";
 import { MiscHelper } from "../utils";
 import { MeshManager } from "./mesh-manager";
 
@@ -37,6 +39,7 @@ import { IFragmentsModel } from "./fragments-model-interface";
 import { GridsConfig, GridsManager } from "./grids-manager";
 import { HighlightManager } from "./highlight-manager";
 import { ItemsManager } from "./items-manager";
+import { MaterialManager } from "./material-manager";
 import { RaycastManager } from "./raycast-manager";
 import { SectionManager } from "./section-manager";
 import { SequenceManager } from "./sequence-manager";
@@ -123,6 +126,10 @@ export class FragmentsModel implements IFragmentsModel<true> {
   private _frozen = false;
   private _isSetup = false;
 
+  // Aborted as soon as dispose() is called; an in-flight load listens to it.
+  private readonly _lifetime = new AbortController();
+  private _disposal: Promise<void> | null = null;
+
   private static _deltaModelId = "isDeltaModel";
   private _parentModelId: string | null = null;
 
@@ -131,6 +138,14 @@ export class FragmentsModel implements IFragmentsModel<true> {
    */
   get modelId() {
     return this.object.name;
+  }
+
+  /**
+   * Internal signal, aborted as soon as {@link dispose} is called. Don't use
+   * this directly.
+   */
+  get _disposedSignal(): AbortSignal {
+    return this._lifetime.signal;
   }
 
   /**
@@ -248,6 +263,9 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Dispose the model. Use this when you're done with the model.
    * If you use the {@link FragmentsModels.dispose} method, this will be called automatically for all models.
    *
+   * Disposing a model that is still loading aborts its load. Calling it
+   * again returns the same promise.
+   *
    * @param options.keepInScene - If true, frees the model's worker slot,
    *   registry entries and shared MaterialManager slot but leaves the THREE
    *   object, tiles, materials in `list`, alignments and grids in place.
@@ -255,26 +273,26 @@ export class FragmentsModel implements IFragmentsModel<true> {
    *   {@link finalizeDispose}. Used by `editor.save()` to swap in a freshly
    *   loaded model without a blank frame.
    */
-  async dispose(options?: { keepInScene?: boolean }) {
-    // Once: a second call (an editor reset after the model was disposed by hand, two owners tearing down the same
-    // model) waits for the first instead of releasing everything again, which threw in GridsManager.dispose.
-    if (this._disposing) return this._disposing;
-    this._disposing = (async () => {
+  dispose(options?: { keepInScene?: boolean }): Promise<void> {
+    // Once: a second call (an editor reset after the model was disposed by
+    // hand, two owners tearing down the same model) waits for the first
+    // instead of releasing everything again, which threw in
+    // GridsManager.dispose.
+    if (!this._disposal) {
+      this._lifetime.abort();
       this._isLoaded = false;
       this.visibleItems.clear();
       this.onViewUpdated.reset();
-      await this._dataManager.dispose(
+      this._disposal = this._dataManager.dispose(
         this,
         this._meshManager,
         this._alignmentsManager,
         this._gridsManager,
         options,
       );
-    })();
-    return this._disposing;
+    }
+    return this._disposal;
   }
-
-  private _disposing: Promise<void> | null = null;
 
   /**
    * Finalize a deferred dispose. Removes the THREE object from its parent,
@@ -422,7 +440,8 @@ export class FragmentsModel implements IFragmentsModel<true> {
   }
 
   /**
-   * Get the metadata of the model.
+   * Get the metadata of the model. Returns null if the model was saved without
+   * metadata.
    */
   getMetadata<T extends Record<string, any> = Record<string, any>>() {
     return this._dataManager.getMetadata<T>(this);
@@ -471,7 +490,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
   }
 
   async getGuids() {
-    const guids = (await this._invoke("getGuids", [])) as string[];
+    const guids = await this._invoke("getGuids", []);
     return guids;
   }
 
@@ -479,7 +498,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Get all the local IDs of the model.
    */
   async getLocalIds() {
-    const localIds = (await this._invoke("getLocalIds", [])) as number[];
+    const localIds = await this._invoke("getLocalIds", []);
     return localIds;
   }
 
@@ -496,10 +515,11 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   // TODO: Fix, this is wrong
   async getItemsMaterialDefinition(localIds: number[]) {
-    const result = (await this._invoke("getItemsMaterialDefinition", [
+    const result = await this._invoke("getItemsMaterialDefinition", [localIds]);
+    return result.map(({ definition, localIds }) => ({
+      definition: MaterialManager.restoreColor(definition),
       localIds,
-    ])) as { definition: MaterialDefinition; localIds: number[] }[];
-    return result;
+    }));
   }
 
   /**
@@ -536,7 +556,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @returns A promise that resolves to the total volume of the specified items.
    */
   async getItemsVolume(localIds: number[]) {
-    const volume = (await this._invoke("getItemsVolume", [localIds])) as number;
+    const volume = await this._invoke("getItemsVolume", [localIds]);
     return volume;
   }
 
@@ -546,7 +566,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @returns A promise that resolves to an array of strings, where each string is the name of an attribute.
    */
   async getAttributeNames() {
-    const names = (await this._invoke("getAttributeNames", [])) as string[];
+    const names = await this._invoke("getAttributeNames", []);
     return names;
   }
 
@@ -556,15 +576,14 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @returns A promise that resolves to an array of attribute values.
    */
   async getAttributeValues() {
-    const values = (await this._invoke("getAttributeValues", [])) as any[];
+    const values = await this._invoke("getAttributeValues", []);
     return values;
   }
 
-  async getAttributesUniqueValues(params: AttributesUniqueValuesParams[]) {
-    const values = (await this._invoke("getAttributesUniqueValues", [
-      params,
-    ])) as Record<string, { value: any; localIds: number[] }[]>;
-    return values;
+  async getAttributesUniqueValues(
+    params: AttributesUniqueValuesParams[],
+  ): Promise<Record<string, { value: any; localIds: number[] }[]>> {
+    return this._invoke("getAttributesUniqueValues", [params]);
   }
 
   /**
@@ -573,7 +592,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @returns A promise that resolves to an array of attribute types.
    */
   async getAttributeTypes() {
-    const types = (await this._invoke("getAttributeTypes", [])) as string[];
+    const types = await this._invoke("getAttributeTypes", []);
     return types;
   }
 
@@ -583,7 +602,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @returns A promise that resolves to an array of strings, where each string is the name of a relation.
    */
   async getRelationNames() {
-    const names = (await this._invoke("getRelationNames", [])) as string[];
+    const names = await this._invoke("getRelationNames", []);
     return names;
   }
 
@@ -836,8 +855,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @param visible - Whether the items should be visible.
    */
   async setVisible(localIds: number[] | undefined, visible: boolean) {
-    const args = [localIds, visible];
-    await this._invoke("setVisible", args);
+    await this._invoke("setVisible", [localIds, visible]);
   }
 
   /**
@@ -845,8 +863,7 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * @param localIds - The local IDs of the items to toggle the visibility of.
    */
   async toggleVisible(localIds?: number[]) {
-    const args = [localIds];
-    await this._invoke("toggleVisible", args);
+    await this._invoke("toggleVisible", [localIds]);
   }
 
   /**
@@ -1124,8 +1141,16 @@ export class FragmentsModel implements IFragmentsModel<true> {
    * Gets the global transforms IDs of the items of the model.
    * @param ids - The local IDs of the items to get the global transforms IDs of.
    */
+  getGlobalTransformsIdsOfItems(ids: number[]) {
+    return this._editManager.getGlobalTransformsIdsOfItems(this, ids);
+  }
+
+  /**
+   * @deprecated Misspelled. Use
+   * {@link FragmentsModel.getGlobalTransformsIdsOfItems} instead.
+   */
   getGlobalTranformsIdsOfItems(ids: number[]) {
-    return this._editManager.getGlobalTranformsIdsOfItems(this, ids);
+    return this.getGlobalTransformsIdsOfItems(ids);
   }
 
   /**
@@ -1161,12 +1186,26 @@ export class FragmentsModel implements IFragmentsModel<true> {
 
   /**
    * Internal method to call a method of the model on its worker. Don't use
-   * this directly.
+   * this directly. The arguments and the result are copied between threads,
+   * so class instances in the result arrive as plain objects, see
+   * {@link Cloned}.
+   * @param method - The name of the method.
+   * @param args - The arguments of the method. Optional only when every
+   * parameter of the method is.
    */
-  _invoke(method: string, args?: any[]) {
+  _invoke<K extends keyof RemoteMethods>(
+    method: K,
+    ...[args]: [] extends Parameters<RemoteMethods[K]>
+      ? [args?: Parameters<RemoteMethods[K]>]
+      : [args: Parameters<RemoteMethods[K]>]
+  ): Promise<Cloned<Awaited<ReturnType<RemoteMethods[K]>>>> {
     // A call made while the model is being set up waits in the connection
     // (#343).
-    return this.threads.invoke(this.modelId, method, args);
+    return this.threads.invoke<Awaited<ReturnType<RemoteMethods[K]>>>(
+      this.modelId,
+      method,
+      args,
+    );
   }
 
   /**
