@@ -15,6 +15,7 @@ import {
 import "../../virtual-controllers";
 import { VirtualShellManager } from "../virtual-shell-manager";
 import { TileData } from "../types";
+import { ModelUid } from "../../../model/model-types";
 
 /**
  * Reproduction of https://github.com/ThatOpen/engine_fragment/issues/307.
@@ -173,7 +174,7 @@ let modelCount = 0;
 /** Builds the shell the way the tiles controller does and measures it. */
 const build = (runs: Run[], big = false) => {
   const meshes = buildMeshes(runs, big);
-  const manager = new VirtualShellManager(`shell-307-${modelCount++}`, meshes);
+  const manager = new VirtualShellManager(modelCount++ as ModelUid, meshes);
   manager.setupTemplates();
   // What the tiles are laid out with, before any geometry exists.
   const sized = manager.fetchMeshes(0, false) as TileData | TileData[];

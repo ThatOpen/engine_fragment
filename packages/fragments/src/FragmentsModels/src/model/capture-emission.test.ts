@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as THREE from "three";
 import { MaterialManager } from "./material-manager";
-import { MaterialDefinition, ObjectClass } from "./model-types";
+import { ModelUid, MaterialDefinition, ObjectClass } from "./model-types";
 import { LodMaterial } from "../lod";
 
 /**
@@ -9,6 +9,8 @@ import { LodMaterial } from "../lod";
  * reports and installs when a deferred renderer turns capture on and off,
  * and that nothing at all is installed while it stays off (the default).
  */
+
+const uid = 1 as ModelUid;
 
 const definition = (hex: number, opacity = 1): MaterialDefinition =>
   ({
@@ -19,14 +21,14 @@ const definition = (hex: number, opacity = 1): MaterialDefinition =>
   }) as MaterialDefinition;
 
 const shell = (material: number) => ({
-  modelId: "m",
+  uid,
   objectClass: ObjectClass.SHELL,
   currentLod: 0, // CurrentLod.GEOMETRY (a const enum)
   material,
 });
 
 const line = (material: number) => ({
-  modelId: "m",
+  uid,
   objectClass: ObjectClass.LINE,
   currentLod: 1, // CurrentLod.WIRES
   material,
@@ -34,7 +36,7 @@ const line = (material: number) => ({
 
 const setup = () => {
   const manager = new MaterialManager();
-  manager.addDefinitions("m", [
+  manager.addDefinitions(uid, [
     definition(0xff0000),
     definition(0x00ff00, 0.5),
     definition(0x0000ff),
@@ -108,7 +110,7 @@ describe("deferred capture emission", () => {
     expect(manager.list.size).toBe(3);
 
     // A material created after capture was turned off carries nothing.
-    manager.addDefinitions("m", [definition(0xffffff)]);
+    manager.addDefinitions(uid, [definition(0xffffff)]);
     const after = manager.getFromRequest(shell(3)) as THREE.MeshLambertMaterial;
     expect(after.userData.hasCaptureEmission).toBeUndefined();
     expect(after.onBeforeCompile).toBe(defaultCompile);

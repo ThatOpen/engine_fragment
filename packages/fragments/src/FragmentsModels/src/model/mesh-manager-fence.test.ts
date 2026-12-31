@@ -1,17 +1,21 @@
 import { describe, expect, test } from "vitest";
 import { MeshManager } from "./mesh-manager";
 import { FragmentsModel } from "./fragments-model";
-import { TileRequestClass } from "./model-types";
+import { ModelUid, TileRequestClass } from "./model-types";
 import { MultithreadingHelper } from "../multithreading/multithreading-helper";
 
-function model() {
-  return { _finishProcessing() {} } as FragmentsModel;
+function model(uid: number, modelId: string) {
+  return {
+    _uid: uid,
+    modelId,
+    _finishProcessing() {},
+  } as unknown as FragmentsModel;
 }
 
 // What ViewManager.refreshView does for every model on update(true).
-function refresh(meshes: MeshManager, modelId: string) {
+function refresh(meshes: MeshManager, uid: number) {
   const seq = MultithreadingHelper.nextSeq();
-  meshes.viewDispatched(modelId, seq);
+  meshes.viewDispatched(uid as ModelUid, seq);
   return seq;
 }
 
@@ -26,10 +30,10 @@ describe("update fences when models are removed", () => {
     "%s releases all pending fences when no model remains",
     async (operation) => {
       const meshes = new MeshManager(() => {});
-      meshes.list.set("a", model());
-      refresh(meshes, "a");
+      meshes._add(model(1, "a"));
+      refresh(meshes, 1);
       const first = meshes.forceUpdateFinish();
-      refresh(meshes, "a");
+      refresh(meshes, 1);
       const second = meshes.forceUpdateFinish();
       if (operation === "delete") meshes.list.delete("a");
       else meshes.list.clear();
@@ -40,19 +44,20 @@ describe("update fences when models are removed", () => {
 
   test("removing one of two models still waits for the remaining model's FINISH", async () => {
     const meshes = new MeshManager(() => {});
-    meshes.list.set("a", model());
-    meshes.list.set("b", model());
-    refresh(meshes, "a");
-    const seq = refresh(meshes, "b");
+    const a = model(1, "a");
+    meshes._add(a);
+    meshes._add(model(2, "b"));
+    refresh(meshes, 1);
+    const seq = refresh(meshes, 2);
     let finished = false;
     const pending = meshes.forceUpdateFinish().then(() => {
       finished = true;
     });
-    meshes.list.delete("a");
+    meshes._remove(a);
     await Promise.resolve();
     expect(finished).toBe(false);
     meshes.requests.add([
-      { modelId: "b", tileRequestClass: TileRequestClass.FINISH, seq },
+      { uid: 2, tileRequestClass: TileRequestClass.FINISH, seq },
     ]);
     await pending;
     expect(finished).toBe(true);
@@ -62,8 +67,8 @@ describe("update fences when models are removed", () => {
     const meshes = new MeshManager(() => {});
     MultithreadingHelper.nextSeq();
     await meshes.forceUpdateFinish();
-    meshes.list.set("new", model());
-    const seq = refresh(meshes, "new");
+    meshes._add(model(3, "new"));
+    const seq = refresh(meshes, 3);
     let finished = false;
     const pending = meshes.forceUpdateFinish().then(() => {
       finished = true;
@@ -71,9 +76,10 @@ describe("update fences when models are removed", () => {
     await Promise.resolve();
     expect(finished).toBe(false);
     meshes.requests.add([
-      { modelId: "new", tileRequestClass: TileRequestClass.FINISH, seq },
+      { uid: 3, tileRequestClass: TileRequestClass.FINISH, seq },
     ]);
     await pending;
     expect(finished).toBe(true);
   }, 500);
+
 });

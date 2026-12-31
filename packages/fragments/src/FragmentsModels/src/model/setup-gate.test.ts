@@ -2,12 +2,15 @@ import { describe, expect, test, vi } from "vitest";
 import * as THREE from "three";
 import { FragmentsModel } from "./fragments-model";
 import { FragmentsConnection } from "../multithreading/fragments-connection";
+import { ModelUid } from "./model-types";
 
 // Issue #343: `models.list.onItemSet` fires before the worker knows the
 // model, so calls into the model from it failed with "Model not found". Any
 // call to the model's worker made while the model is being set up now waits
 // for the setup. The wait is in the connection, so every way of asking the
 // worker is covered, not only `FragmentsModel._invoke`.
+
+const uid = 1 as ModelUid;
 
 function fakeModel() {
   let finish!: () => void;
@@ -26,8 +29,8 @@ function fakeModel() {
     fetch.mock.calls.map(([input]: any[]) => input.function);
   const model = Object.create(FragmentsModel.prototype) as any;
   Object.assign(model, {
-    // `modelId` is read from the model's object name.
-    object: Object.assign(new THREE.Object3D(), { name: "m" }),
+    _uid: uid,
+    _lifetime: new AbortController(),
     threads,
     _setupManager: { setup: () => setupDone },
     _bbox: new THREE.Box3(),
@@ -67,7 +70,7 @@ describe("FragmentsModel calls during setup (issue #343)", () => {
     const { model, threads, asked, finish } = fakeModel();
     finish();
     await model._setup(new ArrayBuffer(0));
-    expect(threads.settingUp("m")).toBeUndefined();
+    expect(threads.settingUp(uid)).toBeUndefined();
     await model._invoke("getCategories");
     expect(asked()).toEqual(["getCategories"]);
   });
@@ -80,13 +83,13 @@ describe("FragmentsModel calls during setup (issue #343)", () => {
     await loading;
     await call;
     expect(asked()).toEqual(["getCategories"]);
-    expect(threads.settingUp("m")).toBeUndefined();
+    expect(threads.settingUp(uid)).toBeUndefined();
   });
 
   test("calls for other models do not wait", async () => {
     const { model, threads, asked } = fakeModel();
     model._setup(new ArrayBuffer(0));
-    await threads.invoke("other", "getCategories");
+    await threads.invoke(2 as ModelUid, "getCategories");
     expect(asked()).toEqual(["getCategories"]);
   });
 });

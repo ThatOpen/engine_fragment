@@ -1,6 +1,5 @@
 import * as THREE from "three";
-import { FragmentsModels, ItemData } from "../..";
-import { FragmentsConnection } from "../multithreading/fragments-connection";
+import { FragmentsModel, FragmentsModels, ItemData } from "../..";
 import {
   EditRequest,
   Event,
@@ -9,6 +8,7 @@ import {
   RawIndexData,
   RawItemData,
 } from "../../../Utils";
+import { FragmentsConnection } from "../multithreading/fragments-connection";
 import { EditHelper } from "./edit-helper";
 import { ElementsHelper } from "./elements-helper";
 import { Element } from "./element";
@@ -25,9 +25,12 @@ export class Editor {
   private _editHelper: EditHelper;
   private _elementsHelper: ElementsHelper;
 
-  constructor(core: FragmentsModels, connection: FragmentsConnection) {
-    this._editHelper = new EditHelper(core, connection);
+  constructor(core: FragmentsModels);
+  /** @deprecated The connection is not used, pass only `core`. */
+  constructor(core: FragmentsModels, connection: FragmentsConnection);
+  constructor(core: FragmentsModels) {
     this._elementsHelper = new ElementsHelper(core);
+    this._editHelper = new EditHelper(core, this._elementsHelper);
   }
 
   /**
@@ -339,9 +342,9 @@ export class Editor {
 
   /**
    * Internal method to update the specified Fragments model. Do not use this method directly.
-   * @param modelId - The ID of the model to update.
+   * @param model - The model to update.
    */
-  async _update(modelId: string) {
-    await this._editHelper._update(modelId);
+  async _update(model: FragmentsModel) {
+    await this._editHelper._update(model);
   }
 }
