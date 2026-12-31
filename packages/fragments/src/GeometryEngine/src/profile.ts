@@ -70,7 +70,6 @@ export class Profile {
       radius,
       slope,
       circleSegments,
-      // @ts-ignore
       formattedPlacement,
     );
 

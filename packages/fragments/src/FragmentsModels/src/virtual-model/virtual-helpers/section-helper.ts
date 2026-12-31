@@ -17,8 +17,6 @@ export class SectionHelper {
 
     // Traverse all items of the model to get all intersecting geometries
 
-    // @ts-ignore
-    const start = performance.now();
     const visitedGeometries = new Map<number, THREE.BufferGeometry[]>();
 
     const meshes: THREE.Mesh[] = [];
@@ -99,8 +97,6 @@ export class SectionHelper {
       posAttr,
     });
     const fillsIndices = this._sectionGenerator.createFills(buffer, indexes);
-
-    // console.log(performance.now() - start);
 
     // Clean up
     for (const [, geometries] of visitedGeometries) {

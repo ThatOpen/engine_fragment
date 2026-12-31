@@ -876,11 +876,8 @@ export class VirtualFragmentsModel {
   }
 
   private setupBVH() {
-    // @ts-ignore
     THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
-    // @ts-ignore
     THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
-    // @ts-ignore
     THREE.Mesh.prototype.raycast = acceleratedRaycast;
   }
 

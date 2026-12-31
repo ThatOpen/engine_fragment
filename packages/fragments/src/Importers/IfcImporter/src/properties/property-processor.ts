@@ -308,7 +308,6 @@ export class IfcPropertyProcessor {
         const attrs = ifcApi.GetLine(0, expressID) as RawEntityAttrs;
         if (!attrs) continue;
 
-        // @ts-ignore
         const className = ifcCategoryMap[attrs.type];
         this.classes.push(className);
         this.expressIDs.push(expressID);
@@ -353,7 +352,6 @@ export class IfcPropertyProcessor {
         dataVector,
       );
 
-      // @ts-ignore
       this.classes.push(category);
       this.expressIDs.push(expressID);
       this._attributesOffsets.push(attributesOffset);
@@ -373,7 +371,7 @@ export class IfcPropertyProcessor {
     expressID: number,
     attrs: RawEntityAttrs,
   ) {
-    const type = attrs.type as unknown as number;
+    const { type } = attrs;
     if (
       type !== WEBIFC.IFCMATERIALPROPERTIES &&
       type !== WEBIFC.IFCEXTENDEDMATERIALPROPERTIES
@@ -427,6 +425,7 @@ export class IfcPropertyProcessor {
 
     if (
       relPlacementAttrs?.Location &&
+      typeof relPlacementAttrs.Location === "object" &&
       "value" in relPlacementAttrs.Location &&
       typeof relPlacementAttrs.Location.value === "number"
     ) {
@@ -469,6 +468,7 @@ export class IfcPropertyProcessor {
       typeof attrs.type === "number" &&
       attrs.type === WEBIFC.IFCSITE &&
       attrs.ObjectPlacement &&
+      typeof attrs.ObjectPlacement === "object" &&
       "value" in attrs.ObjectPlacement &&
       typeof attrs.ObjectPlacement.value === "number"
     ) {
@@ -485,6 +485,7 @@ export class IfcPropertyProcessor {
       typeof attrs.type === "number" &&
       attrs.type === WEBIFC.IFCBUILDINGSTOREY &&
       attrs.ObjectPlacement &&
+      typeof attrs.ObjectPlacement === "object" &&
       "value" in attrs.ObjectPlacement &&
       typeof attrs.ObjectPlacement.value === "number"
     ) {

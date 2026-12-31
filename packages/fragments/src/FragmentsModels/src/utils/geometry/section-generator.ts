@@ -1,6 +1,5 @@
 import * as THREE from "three";
-
-// @ts-ignore
+import { MeshBVH } from "three-mesh-bvh";
 import earcut from "earcut";
 
 // TODO: Fix for horizontal sections
@@ -41,22 +40,18 @@ export class SectionGenerator {
 
     const tempMesh = new THREE.Mesh();
 
+    // Meshes can share a geometry, whose tree is built once
+    const trees = new Map<THREE.BufferGeometry, MeshBVH>();
+
     for (const mesh of meshes) {
       if (!mesh.geometry) {
         continue;
       }
 
-      // @ts-ignore
-      if (!mesh.geometry.boundsTree) {
-        // @ts-ignore
-        mesh.geometry.computeBoundsTree();
-      }
-
-      // @ts-ignore
-      if (!mesh.geometry.boundsTree) {
-        throw new Error(
-          "Fragments: Bounds tree not found for edges generation.",
-        );
+      let tree = trees.get(mesh.geometry);
+      if (!tree) {
+        tree = new MeshBVH(mesh.geometry);
+        trees.set(mesh.geometry, tree);
       }
 
       if (mesh instanceof THREE.InstancedMesh) {
@@ -79,7 +74,7 @@ export class SectionGenerator {
           this._inverseMatrix.copy(tempMesh.matrixWorld).invert();
           this._localPlane.copy(this.plane).applyMatrix4(this._inverseMatrix);
 
-          index = this.shapecast(tempMesh, posAttr, index);
+          index = this.shapecast(tree, tempMesh.matrixWorld, posAttr, index);
 
           if (index !== lastIndex) {
             indexes.push(index);
@@ -90,7 +85,7 @@ export class SectionGenerator {
         this._inverseMatrix.copy(mesh.matrixWorld).invert();
         this._localPlane.copy(this.plane).applyMatrix4(this._inverseMatrix);
 
-        index = this.shapecast(mesh, posAttr, index);
+        index = this.shapecast(tree, mesh.matrixWorld, posAttr, index);
 
         if (index !== lastIndex) {
           indexes.push(index);
@@ -531,22 +526,23 @@ export class SectionGenerator {
     this._plane2DCoordinateSystem.invert();
   }
 
-  private shapecast(mesh: THREE.Mesh, posAttr: any, index: number) {
-    // @ts-ignore
-    mesh.geometry.boundsTree.shapecast({
-      intersectsBounds: (box: any) => {
-        return this._localPlane.intersectsBox(box) as any;
-      },
+  private shapecast(
+    tree: MeshBVH,
+    matrixWorld: THREE.Matrix4,
+    posAttr: THREE.BufferAttribute,
+    index: number,
+  ) {
+    tree.shapecast({
+      intersectsBounds: (box) => this._localPlane.intersectsBox(box),
 
-      // @ts-ignore
-      intersectsTriangle: (tri: any) => {
+      intersectsTriangle: (tri) => {
         // check each triangle edge to see if it intersects with the plane. If so then
         // add it to the list of segments.
         let count = 0;
         this._tempLine.start.copy(tri.a);
         this._tempLine.end.copy(tri.b);
         if (this._localPlane.intersectLine(this._tempLine, this._tempVector)) {
-          const result = this._tempVector.applyMatrix4(mesh.matrixWorld);
+          const result = this._tempVector.applyMatrix4(matrixWorld);
           posAttr.setXYZ(index, result.x, result.y, result.z);
           count++;
           index++;
@@ -555,7 +551,7 @@ export class SectionGenerator {
         this._tempLine.start.copy(tri.b);
         this._tempLine.end.copy(tri.c);
         if (this._localPlane.intersectLine(this._tempLine, this._tempVector)) {
-          const result = this._tempVector.applyMatrix4(mesh.matrixWorld);
+          const result = this._tempVector.applyMatrix4(matrixWorld);
           posAttr.setXYZ(index, result.x, result.y, result.z);
           count++;
           index++;
@@ -564,7 +560,7 @@ export class SectionGenerator {
         this._tempLine.start.copy(tri.c);
         this._tempLine.end.copy(tri.a);
         if (this._localPlane.intersectLine(this._tempLine, this._tempVector)) {
-          const result = this._tempVector.applyMatrix4(mesh.matrixWorld);
+          const result = this._tempVector.applyMatrix4(matrixWorld);
           posAttr.setXYZ(index, result.x, result.y, result.z);
           count++;
           index++;

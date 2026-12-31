@@ -10,10 +10,13 @@ interface AttrValue {
 }
 
 export interface RawEntityAttrs {
+  /** The IFC class code of the entity, unlike every other key a bare number. */
+  type: number;
   [name: string]:
     | AttrValue
     | ReferenceAttr
     | AttrValue[]
     | ReferenceAttr[]
+    | number
     | null;
 }

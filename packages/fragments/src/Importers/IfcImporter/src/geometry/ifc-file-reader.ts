@@ -57,6 +57,19 @@ export type TransformData = {
   pz: number;
 };
 
+/**
+ * The directrix curves of a swept disk as they are at runtime: web-ifc declares
+ * them as arrays, but hands out WASM vectors, read with `size()` and `get()`.
+ */
+type SweptDiskAxis = WEBIFC.Vector<{
+  points: WEBIFC.Vector<{ x: number; y: number; z: number }>;
+  arcSegments: WEBIFC.Vector<number>;
+}>;
+
+function getSweptDiskAxis(swept: WEBIFC.SweptDiskSolid) {
+  return swept.axis as unknown as SweptDiskAxis;
+}
+
 /** Logs a {@link GridReadError} as one console line. */
 function logGridReadError(error: GridReadError) {
   switch (error.kind) {
@@ -393,7 +406,6 @@ export class IfcFileReader {
     this._problematicGeometriesHashes.clear();
   }
 
-  // @ts-ignore
   private loadCircleExtrusionGeometry(
     modelID: number,
     element: IfcElement,
@@ -448,17 +460,15 @@ export class IfcFileReader {
 
     const geometry = this._ifcAPI.GetGeometry(modelID, geometryData.id);
 
-    // @ts-ignore
     const circleExtrusion = geometry.GetSweptDiskSolid();
     const circleCurves: number[][] = [];
     const axisPoints: any[][] = [];
 
-    // @ts-ignore
-    const axisSize = circleExtrusion.axis.size();
+    const axisCurves = getSweptDiskAxis(circleExtrusion);
+    const axisSize = axisCurves.size();
 
     for (let i = 0; i < axisSize; i++) {
-      // @ts-ignore
-      const axis = circleExtrusion.axis.get(i);
+      const axis = axisCurves.get(i);
 
       const circleCurveTemp: number[] = [];
       for (let j = 0; j < axis.arcSegments.size(); j++) {
@@ -1217,8 +1227,7 @@ export class IfcFileReader {
       if (!geometry?.GetSweptDiskSolid) return false;
 
       const swept = geometry.GetSweptDiskSolid();
-      // @ts-ignore
-      return !!swept?.axis && swept.axis.size() > 0;
+      return !!swept?.axis && getSweptDiskAxis(swept).size() > 0;
     } catch {
       return false;
     } finally {

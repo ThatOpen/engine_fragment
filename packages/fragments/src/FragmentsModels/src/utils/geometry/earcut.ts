@@ -689,9 +689,7 @@ function middleInside(a: any, b: any) {
 // link two polygon vertices with a bridge; if the vertices belong to the same ring, it splits polygon into two
 // if one belongs to the outer ring and another to a hole, it merges it into a single ring
 function splitPolygon(a: any, b: any) {
-  // @ts-ignore
   const a2 = createNode(a.i, a.x, a.y);
-  // @ts-ignore
   const b2 = createNode(b.i, b.x, b.y);
 
   const an = a.next;
@@ -714,7 +712,6 @@ function splitPolygon(a: any, b: any) {
 
 // create a node and optionally link it with previous one (in a circular doubly linked list)
 function insertNode(i: any, x: any, y: any, last: any) {
-  // @ts-ignore
   const p = createNode(i, x, y);
 
   if (!last) {

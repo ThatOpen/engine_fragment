@@ -116,9 +116,6 @@ fragments.core.models.materials.list.onItemSet.add(({ value: material }) => {
   }
 });
 
-// Temp until we publish the libraries, to be able to use postproduction
-// @ts-ignore
-
 fragments.core.settings.graphicsQuality = 1;
 
 world.camera.controls.addEventListener("control", () => {

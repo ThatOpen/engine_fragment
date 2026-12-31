@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MeshBVH } from "three-mesh-bvh";
 import { CurrentLod, SnappingClass } from "../../model/model-types";
 import { VirtualBoxController } from "../../bounding-boxes";
 import { VirtualTilesController, VirtualMeshManager } from "..";
@@ -164,7 +165,7 @@ export class RaycastController {
       clipPlanes && clipPlanes.length
         ? [...frustum.planes, ...clipPlanes]
         : frustum.planes;
-    const geomCache = new Map<number, THREE.BufferGeometry[]>();
+    const treeCache = new Map<number, MeshBVH[]>();
     const result: number[] = [];
     const start = performance.now();
     let exceeded = false;
@@ -189,7 +190,7 @@ export class RaycastController {
           frustum,
           clipPlanes,
           fullyInside,
-          geomCache,
+          treeCache,
         )
       ) {
         result.push(sampleId);
@@ -197,10 +198,8 @@ export class RaycastController {
       exceeded = this.isTimeExceeded(start);
     }
 
-    for (const [, geometries] of geomCache) {
-      for (const geometry of geometries) {
-        // @ts-ignore three-mesh-bvh prototype augmentation
-        geometry.disposeBoundsTree?.();
+    for (const [, trees] of treeCache) {
+      for (const { geometry } of trees) {
         geometry.dispose();
       }
     }
@@ -212,7 +211,7 @@ export class RaycastController {
     frustum: THREE.Frustum,
     clipPlanes: THREE.Plane[],
     fullyInside: boolean,
-    geomCache: Map<number, THREE.BufferGeometry[]>,
+    treeCache: Map<number, MeshBVH[]>,
   ): boolean {
     const sample = this._meshes.samples(sampleId, this._temp.sample);
     if (!sample) return !fullyInside;
@@ -223,22 +222,22 @@ export class RaycastController {
     TransformHelper.get(this._temp.sample, this._meshes, this._temp.m1);
     this._temp.m2.copy(this._temp.m1).invert();
 
-    let geometries = geomCache.get(reprId);
-    if (!geometries) {
-      geometries = this.buildSampleGeometries(sampleId);
-      geomCache.set(reprId, geometries);
+    let trees = treeCache.get(reprId);
+    if (!trees) {
+      trees = this.buildSampleTrees(sampleId);
+      treeCache.set(reprId, trees);
     }
     // No triangle geometry (e.g. curve-only representations). For crossing keep
     // the broad-phase result; for window we cannot confirm full containment, so
     // drop it rather than over-select.
-    if (geometries.length === 0) return !fullyInside;
+    if (trees.length === 0) return !fullyInside;
 
     const localPlanes = this.toLocalPlanes(frustum, clipPlanes, this._temp.m2);
 
     if (fullyInside) {
       // Window: every vertex must be inside the frustum (exact for a convex
       // frustum, since all geometry is a convex combination of its vertices).
-      for (const geometry of geometries) {
+      for (const { geometry } of trees) {
         if (!this.geometryFullyInside(geometry, localPlanes)) {
           return false;
         }
@@ -247,8 +246,8 @@ export class RaycastController {
     }
 
     // Crossing: any triangle intersecting the frustum is enough.
-    for (const geometry of geometries) {
-      if (this.geometryIntersectsPlanes(geometry, localPlanes)) {
+    for (const tree of trees) {
+      if (this.treeIntersectsPlanes(tree, localPlanes)) {
         return true;
       }
     }
@@ -274,8 +273,8 @@ export class RaycastController {
     return true;
   }
 
-  private buildSampleGeometries(sampleId: number): THREE.BufferGeometry[] {
-    const geometries: THREE.BufferGeometry[] = [];
+  private buildSampleTrees(sampleId: number): MeshBVH[] {
+    const trees: MeshBVH[] = [];
     const sampleGeom = this._tiles.fetchSample(sampleId, CurrentLod.GEOMETRY);
     MiscHelper.forEach(sampleGeom.geometries, (geometryData: any) => {
       if (!geometryData.indexBuffer || !geometryData.positionBuffer) {
@@ -287,11 +286,9 @@ export class RaycastController {
         "position",
         new THREE.BufferAttribute(geometryData.positionBuffer, 3),
       );
-      // @ts-ignore three-mesh-bvh prototype augmentation
-      geometry.computeBoundsTree();
-      geometries.push(geometry);
+      trees.push(new MeshBVH(geometry));
     });
-    return geometries;
+    return trees;
   }
 
   private toLocalPlanes(
@@ -324,15 +321,11 @@ export class RaycastController {
     }
   }
 
-  private geometryIntersectsPlanes(
-    geometry: THREE.BufferGeometry,
-    planes: THREE.Plane[],
-  ): boolean {
+  private treeIntersectsPlanes(tree: MeshBVH, planes: THREE.Plane[]): boolean {
     let hit = false;
-    // @ts-ignore three-mesh-bvh prototype augmentation
-    geometry.boundsTree.shapecast({
-      intersectsBounds: (box: THREE.Box3) => CameraUtils.collides(box, planes),
-      intersectsTriangle: (tri: THREE.Triangle) => {
+    tree.shapecast({
+      intersectsBounds: (box) => CameraUtils.collides(box, planes),
+      intersectsTriangle: (tri) => {
         if (this.triangleIntersectsFrustum(tri, planes)) {
           hit = true;
           return true; // stop traversal on first intersecting triangle
