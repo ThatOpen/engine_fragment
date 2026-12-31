@@ -155,6 +155,7 @@ export type MaterialDefinition = {
    * Internal array tracking which properties were explicitly set by the caller.
    * Used with preserveOriginalMaterial to avoid overwriting original material
    * properties with default values during serialization.
+   * @internal
    */
   _explicitProps?: string[];
 };

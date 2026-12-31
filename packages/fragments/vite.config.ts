@@ -24,6 +24,26 @@ import * as packageJson from "./package.json";
 //   );
 // };
 
+// Members tagged `@internal` are left out of the docs, but stay in the
+// published types because other packages call some of them (#312). The
+// declaration rollup always drops them, so the tag is hidden from it.
+const INTERNAL_TAG = "@internal";
+const HIDDEN_INTERNAL_TAG = "@keptinternal";
+
+const hideInternalTag = (filePath: string, content: string) => ({
+  filePath,
+  content: content.replaceAll(INTERNAL_TAG, HIDDEN_INTERNAL_TAG),
+});
+
+const restoreInternalTag = () => {
+  const types = path.resolve(__dirname, "dist/index.d.ts");
+  const content = fs.readFileSync(types, "utf-8");
+  fs.writeFileSync(
+    types,
+    content.replaceAll(HIDDEN_INTERNAL_TAG, INTERNAL_TAG),
+  );
+};
+
 export default defineConfig({
   define: {
     __FRAGMENTS_VERSION__: JSON.stringify(packageJson.version),
@@ -92,6 +112,8 @@ export default defineConfig({
     dts({
       include: ["./src"],
       rollupTypes: true,
+      beforeWriteFile: hideInternalTag,
+      afterBuild: restoreInternalTag,
       exclude: [
         "./src/**/example.ts",
         "./src/**/node-example.ts",

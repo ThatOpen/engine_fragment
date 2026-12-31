@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* `FragmentsModel.getItemSnapData(itemId)` returns the geometry needed to snap to an item. It replaces `_getItemSnapData()`, which keeps working but is deprecated.
+* Members that only the library should use, such as `FragmentsModel.threads`, `FragmentsModel.handleRequest()` and those starting with an underscore, are tagged `@internal` and no longer appear in the docs. They are still in the published types.
+
 ## 3.6.2 (2026-12-09)
 
 ### Features
