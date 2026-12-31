@@ -6,7 +6,6 @@ import {
   IfcSplitter,
   IfcSplitterConfig,
   IfcSplitterGroupsEvent,
-  IfcSplitterIO,
   IfcSplitterProgressEvent,
   IfcSplitterWarningEvent,
   listIdxByType,
@@ -15,6 +14,7 @@ import {
 import { SingleThreadedFragmentsModel } from "../../FragmentsModels";
 import { IfcImporter } from "../../Importers";
 import { IfcSplitterNode } from "./node";
+import { MemoryIO, openFile, openLines, type SinkState } from "./test-utils";
 
 const assetDir = path.resolve(
   import.meta.dirname,
@@ -31,6 +31,7 @@ const syntheticIfc = (types: string[]) =>
   [
     "ISO-10303-21;",
     "HEADER;",
+    "FILE_SCHEMA(('IFC4'));",
     "ENDSEC;",
     "DATA;",
     ...types.map(
@@ -43,70 +44,11 @@ const syntheticIfc = (types: string[]) =>
 const syntheticIfcWithWalls = (wallCount: number) =>
   syntheticIfc(new Array<string>(wallCount).fill("IFCWALL"));
 
-interface SinkState {
-  text: string;
-  closed: boolean;
-  aborted: boolean;
-}
-
-/**
- * In-memory {@link IfcSplitterIO}. Captures what each output file received and,
- * when `failOnRead` is set, errors that Nth read partway through so the write
- * pass fails while every output sink is still open.
- */
-class MemoryIO implements IfcSplitterIO {
-  readonly sinks = new Map<string, SinkState>();
-
-  private reads = 0;
-
-  constructor(
-    private readonly source: string,
-    private readonly failOnRead = 0,
-  ) {}
-
-  async readableStream(): Promise<ReadableStream<string>> {
-    this.reads += 1;
-    const shouldFail = this.reads === this.failOnRead;
-    const lines = this.source.split("\n");
-    let i = 0;
-    return new ReadableStream<string>({
-      pull(controller) {
-        if (shouldFail && i === 5) {
-          controller.error(new Error("read failed"));
-          return;
-        }
-        if (i >= lines.length) {
-          controller.close();
-          return;
-        }
-        controller.enqueue(lines[i]);
-        i += 1;
-      },
-    });
-  }
-
-  async writableStream(filePath: string): Promise<WritableStream<string>> {
-    const state: SinkState = { text: "", closed: false, aborted: false };
-    this.sinks.set(filePath, state);
-    return new WritableStream<string>({
-      write(chunk) {
-        state.text += chunk;
-      },
-      close() {
-        state.closed = true;
-      },
-      abort() {
-        state.aborted = true;
-      },
-    });
-  }
-}
-
 /** The config the constructor merged with the defaults */
 const mergedConfigOf = (config?: IfcSplitterConfig) =>
   // protected field
   // eslint-disable-next-line dot-notation
-  new IfcSplitter(new MemoryIO(""), config)["config"];
+  new IfcSplitter(new MemoryIO(), config)["config"];
 
 test.each<[string, readonly string[]]>([
   ["ELEMENT_TYPES", ELEMENT_TYPES],
@@ -165,9 +107,9 @@ test("elementTypes decides what counts as a splittable element", async () => {
   const source = syntheticIfc(["IFCWALL", "IFCWALL", "IFCANNOTATION"]);
   const [byDefault, extended] = await Promise.all(
     [undefined, { elementTypes: ["IFCANNOTATION"] }].map(async (config) => {
-      const io = new MemoryIO(source);
+      const io = new MemoryIO();
       await new IfcSplitter(io, config).split(
-        "in.ifc",
+        await openLines(source),
         2,
         (groupId) => `out_${groupId}.ifc`,
       );
@@ -190,6 +132,7 @@ test("spatialTypes decides what is shared across every group", async () => {
   const source = [
     "ISO-10303-21;",
     "HEADER;",
+    "FILE_SCHEMA(('IFC4'));",
     "ENDSEC;",
     "DATA;",
     "#1=IFCWALL('guid1',$,$,$,$,$,$,$);",
@@ -200,9 +143,9 @@ test("spatialTypes decides what is shared across every group", async () => {
   ].join("\n");
   const [byDefault, none] = await Promise.all(
     [undefined, { spatialTypes: [] }].map(async (config) => {
-      const io = new MemoryIO(source);
+      const io = new MemoryIO();
       await new IfcSplitter(io, config).split(
-        "in.ifc",
+        await openLines(source),
         2,
         (groupId) => `out_${groupId}.ifc`,
       );
@@ -214,13 +157,17 @@ test("spatialTypes decides what is shared across every group", async () => {
     ["#1=IFCWALL", "#3=IFCBUILDINGSTOREY"],
     ["#1=IFCWALL", "#2=IFCWALL", "#3=IFCBUILDINGSTOREY"],
   ]);
-  expect(none).toEqual([["#1=IFCWALL", "#3=IFCBUILDINGSTOREY"], ["#2=IFCWALL"]]);
+  expect(none).toEqual([
+    ["#1=IFCWALL", "#3=IFCBUILDINGSTOREY"],
+    ["#2=IFCWALL"],
+  ]);
 });
 
 test("listArgIndex returning undefined skips the type entirely", async () => {
   const source = [
     "ISO-10303-21;",
     "HEADER;",
+    "FILE_SCHEMA(('IFC4'));",
     "ENDSEC;",
     "DATA;",
     "#1=IFCWALL('guid1',$,$,$,$,$,$,$);",
@@ -241,8 +188,9 @@ test("listArgIndex returning undefined skips the type entirely", async () => {
             : listIdxByType(ifcType),
       },
     ].map(async (config) => {
-      const io = new MemoryIO(source);
-      await new IfcSplitter(io, config).split("in.ifc", 1, () => "out.ifc");
+      const io = new MemoryIO();
+      const lines = await openLines(source);
+      await new IfcSplitter(io, config).split(lines, 1, () => "out.ifc");
       return linesOf(io.sinks.get("out.ifc"));
     }),
   );
@@ -262,12 +210,28 @@ test("listArgIndex returning undefined skips the type entirely", async () => {
   ]);
 });
 
+/** Two walls that can be indexed, but not read afterwards */
+const unreadableLines = async () => {
+  const bytes = new TextEncoder().encode(syntheticIfcWithWalls(2));
+  let isIndexed = false;
+  const lines = await openLines((offset: number, size: number) => {
+    if (isIndexed) throw new Error("read failed");
+    return bytes.subarray(offset, offset + size);
+  });
+  isIndexed = true;
+  return lines;
+};
+
 test("split releases every output writer when the write pass fails", async () => {
-  const io = new MemoryIO(syntheticIfcWithWalls(2), 2);
+  const io = new MemoryIO();
   const splitter = new IfcSplitter(io);
 
   await expect(
-    splitter.split("in.ifc", 2, (groupId) => `out_${groupId}.ifc`),
+    splitter.split(
+      await unreadableLines(),
+      2,
+      (groupId) => `out_${groupId}.ifc`,
+    ),
   ).rejects.toThrow("read failed");
 
   expect(io.sinks.size).toBe(2);
@@ -278,12 +242,12 @@ test("split releases every output writer when the write pass fails", async () =>
 });
 
 test("extract releases the output writer when the write pass fails", async () => {
-  const io = new MemoryIO(syntheticIfcWithWalls(2), 2);
+  const io = new MemoryIO();
   const splitter = new IfcSplitter(io);
 
-  await expect(splitter.extract("in.ifc", [1], "out.ifc")).rejects.toThrow(
-    "read failed",
-  );
+  await expect(
+    splitter.extract(await unreadableLines(), [1], "out.ifc"),
+  ).rejects.toThrow("read failed");
 
   expect(io.sinks.get("out.ifc")?.aborted).toBe(true);
   expect(io.sinks.get("out.ifc")?.closed).toBe(false);
@@ -296,11 +260,12 @@ test("split never reports an id the source does not define", async () => {
   const source = [
     "ISO-10303-21;",
     "HEADER;",
+    "FILE_SCHEMA(('IFC4'));",
     "ENDSEC;",
     "DATA;",
     // Dangling reference: no line defines #999.
     "#1=IFCWALL('guid1',$,$,$,$,#999,$,$);",
-    // '#' inside a quoted string, which the ref scanner reads as a reference.
+    // '#' inside a quoted string, which is not a reference.
     "#2=IFCWALL('guid2 (see #99999)',$,$,$,$,$,$,$);",
     "ENDSEC;",
     "END-ISO-10303-21;",
@@ -308,11 +273,11 @@ test("split never reports an id the source does not define", async () => {
   const defined = new Set(
     [...source.matchAll(/^#(\d+)=/gm)].map((m) => Number(m[1])),
   );
-  const io = new MemoryIO(source);
+  const io = new MemoryIO();
   const splitter = new IfcSplitter(io);
 
   const splitMap = await splitter.split(
-    "in.ifc",
+    await openLines(source),
     2,
     (groupId) => `out_${groupId}.ifc`,
   );
@@ -330,11 +295,11 @@ test("split never reports an id the source does not define", async () => {
 test.each([1, 32, 33, 64, 100])(
   "split into %i groups keeps every group distinct",
   async (numGroups) => {
-    const io = new MemoryIO(syntheticIfcWithWalls(numGroups));
+    const io = new MemoryIO();
     const splitter = new IfcSplitter(io);
 
     const splitMap = await splitter.split(
-      "in.ifc",
+      await openLines(syntheticIfcWithWalls(numGroups)),
       numGroups,
       (groupId) => `out_${groupId}.ifc`,
     );
@@ -367,13 +332,13 @@ test.each([1, 32, 33, 64, 100])(
 test("split into more groups than clusters skips the empty ones", async () => {
   const wallCount = 3;
   const numGroups = 10;
-  const io = new MemoryIO(syntheticIfcWithWalls(wallCount));
+  const io = new MemoryIO();
   const splitter = new IfcSplitter(io);
   const onSplitsResolved = vi.fn<(event: IfcSplitterGroupsEvent) => unknown>();
   splitter.onSplitsResolved.add(onSplitsResolved);
 
   const splitMap = await splitter.split(
-    "in.ifc",
+    await openLines(syntheticIfcWithWalls(wallCount)),
     numGroups,
     (groupId) => `out_${groupId}.ifc`,
   );
@@ -404,20 +369,32 @@ test("split into more groups than clusters skips the empty ones", async () => {
 test.each([0, -1, 1.5, NaN])(
   "split rejects numGroups=%s",
   async (numGroups) => {
-    const splitter = new IfcSplitterNode();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const readableStream = vi.spyOn((splitter as any).io, "readableStream");
+    const io = new MemoryIO();
     await expect(
-      splitter.split(
-        path.resolve(assetDir, "resources/ifc/school_str.ifc"),
+      new IfcSplitter(io).split(
+        await openLines(syntheticIfcWithWalls(1)),
         numGroups,
-        () => path.resolve(import.meta.dirname, ".tmp", "unreachable.ifc"),
+        () => "out.ifc",
       ),
     ).rejects.toThrow(RangeError);
-    // rejected before any I/O happened
-    expect(readableStream).not.toHaveBeenCalled();
+    // rejected before anything was written
+    expect(io.sinks.size).toBe(0);
   },
 );
+
+test("split and extract need an index with references", async () => {
+  const io = new MemoryIO();
+  const splitter = new IfcSplitter(io);
+  const lines = await openLines(syntheticIfcWithWalls(1), false);
+
+  await expect(splitter.split(lines, 1, () => "out.ifc")).rejects.toThrow(
+    "references: true",
+  );
+  await expect(splitter.extract(lines, [1], "out.ifc")).rejects.toThrow(
+    "references: true",
+  );
+  expect(io.sinks.size).toBe(0);
+});
 
 test("split ifc", async () => {
   const splitter = new IfcSplitterNode();
@@ -429,16 +406,18 @@ test("split ifc", async () => {
   splitter.onSplitsResolved.add(onSplitsResolved);
   splitter.onExtractWarning.add(onExtractWarning);
   const splitCount = 10;
-  const splitMap = await splitter.split(inputPath, splitCount, (groupId) =>
-    path.resolve(
-      __dirname,
-      ".tmp",
-      `split_${String(groupId + 1).padStart(3, "0")}.ifc`,
-    ),
+  const splitMap = await splitter.split(
+    await openFile(inputPath),
+    splitCount,
+    (groupId) =>
+      path.resolve(
+        __dirname,
+        ".tmp",
+        `split_${String(groupId + 1).padStart(3, "0")}.ifc`,
+      ),
   );
 
   expect(onProgress.mock.calls.map(([{ stage }]) => stage)).toEqual([
-    "parse",
     "spatial",
     "void-fill",
     "style-maps",
@@ -501,7 +480,11 @@ test("extract keeps the styled items of every included geometry item", async () 
   const inputPath = path.resolve(assetDir, "resources/ifc/school_str.ifc");
   const outputPath = path.resolve(__dirname, ".tmp", "styled.ifc");
 
-  const extractedIds = await splitter.extract(inputPath, [501], outputPath);
+  const extractedIds = await splitter.extract(
+    await openFile(inputPath),
+    [501],
+    outputPath,
+  );
 
   const source = await readFile(inputPath, "utf8");
 
@@ -545,13 +528,12 @@ test("extract ifc", async () => {
 
   const idsToExtract = [501];
   const extractedIds = await splitter.extract(
-    inputPath,
+    await openFile(inputPath),
     idsToExtract,
     outputPath,
   );
 
   expect(onProgress.mock.calls.map(([{ stage }]) => stage)).toEqual([
-    "parse",
     "spatial",
     "void-fill",
     "style-maps",

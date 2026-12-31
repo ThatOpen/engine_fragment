@@ -3,6 +3,7 @@ import * as os from "os";
 import * as path from "path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { IfcSplitterNode } from "./node";
+import { openFile } from "./test-utils";
 
 // Regression (#313): the splitter sized its tables and its passes by the
 // HIGHEST `#id` in the file instead of by the number of entities. Three lines
@@ -11,8 +12,7 @@ import { IfcSplitterNode } from "./node";
 // references, silently dropping whatever it pointed at.
 
 const MAX_SPLIT_MS = 5_000;
-// The ref buffer starts at 16 MB regardless of the file, so the bound has to
-// sit above that. Sizing anything by the id costs 4 bytes per id: 200 MB for
+// The file is read and written in parts of a few MB, whatever its size. Sizing anything by the id costs 4 bytes per id: 200 MB for
 // the smallest id used here.
 const MAX_ARRAY_BUFFER_GROWTH = 64 * 1024 * 1024;
 
@@ -72,8 +72,8 @@ const splitInTwo = async (name: string, dataLines: string[]) => {
   const splitter = new IfcSplitterNode();
   const outputPath = (groupId: number) =>
     path.join(tmpDir, `${name}_${groupId}.ifc`);
-  const measured = await measure(splitter, () =>
-    splitter.split(inputPath, 2, outputPath),
+  const measured = await measure(splitter, async () =>
+    splitter.split(await openFile(inputPath), 2, outputPath),
   );
   return {
     ...measured,
@@ -168,8 +168,10 @@ test("extract keeps ids past 2^31 - 1 and the references to them", async () => {
   await writeFile(inputPath, ifcOf(beyondInt32Lines()));
   const splitter = new IfcSplitterNode();
 
-  const { result, elapsed, arrayBufferGrowth } = await measure(splitter, () =>
-    splitter.extract(inputPath, [3000000000], outputPath),
+  const { result, elapsed, arrayBufferGrowth } = await measure(
+    splitter,
+    async () =>
+      splitter.extract(await openFile(inputPath), [3000000000], outputPath),
   );
 
   expect(await dataLinesOf(outputPath)).toEqual([
@@ -185,30 +187,6 @@ test("extract keeps ids past 2^31 - 1 and the references to them", async () => {
     1, 3, 4, 5, 2147483650, 3000000000, 3000000001,
   ]);
   expect(elapsed, "extract time in ms").toBeLessThan(MAX_SPLIT_MS);
-  expect(arrayBufferGrowth, "array buffer growth in bytes").toBeLessThan(
-    MAX_ARRAY_BUFFER_GROWTH,
-  );
-});
-
-// The file from the issue report, verbatim.
-test("split survives the file reported in #313", async () => {
-  const project =
-    "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Poison',$,$,$,$,$,$);";
-  const wall = "#2=IFCWALL('1YvctVUKr0kugbFTf53O9L',$,'W',$,$,$,$,$,$);";
-  const farWall =
-    "#1000000000000=IFCWALL('2YvctVUKr0kugbFTf53O9L',$,'W',$,$,$,$,$,$);";
-
-  const { result, elapsed, arrayBufferGrowth, outputs } = await splitInTwo(
-    "poison",
-    [project, wall, farWall],
-  );
-
-  expect(outputs).toEqual([
-    [project, wall],
-    [project, farWall],
-  ]);
-  expect([...result.get(1)!.ids]).toEqual([1, 1000000000000]);
-  expect(elapsed, "split time in ms").toBeLessThan(MAX_SPLIT_MS);
   expect(arrayBufferGrowth, "array buffer growth in bytes").toBeLessThan(
     MAX_ARRAY_BUFFER_GROWTH,
   );
@@ -252,20 +230,24 @@ test("split does not depend on the order the file lists its ids in", async () =>
   );
 }, 30_000);
 
-// Past 2^53 - 1 a double no longer tells neighbouring ids apart, so two
-// entities would collapse into one. Refusing the file beats corrupting it.
-test("split refuses an id too large to be told apart from its neighbours", async () => {
-  const inputPath = path.join(tmpDir, "unsafe-id.ifc");
-  await writeFile(
-    inputPath,
-    ifcOf([
-      "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);",
-      "#9007199254740993=IFCWALL('1YvctVUKr0kugbFTf53O9L',$,'W',$,$,$,$,$,$);",
-    ]),
-  );
-  const splitter = new IfcSplitterNode();
+// Express ids are 32 bits in web-ifc. The first file is the one of the issue
+// report, verbatim, and the ids of the second one cannot even be told apart in
+// a double. Refusing them beats corrupting them.
+test.each(["1000000000000", "9007199254740993"])(
+  "a file with #%s is refused",
+  async (id) => {
+    const inputPath = path.join(tmpDir, `${id}.ifc`);
+    await writeFile(
+      inputPath,
+      ifcOf([
+        "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'Poison',$,$,$,$,$,$);",
+        "#2=IFCWALL('1YvctVUKr0kugbFTf53O9L',$,'W',$,$,$,$,$,$);",
+        `#${id}=IFCWALL('2YvctVUKr0kugbFTf53O9L',$,'W',$,$,$,$,$,$);`,
+      ]),
+    );
 
-  await expect(
-    splitter.split(inputPath, 1, () => path.join(tmpDir, "unsafe-id_0.ifc")),
-  ).rejects.toThrow(/exceeds the largest id the splitter can represent/);
-});
+    await expect(openFile(inputPath)).rejects.toThrow(
+      "Express IDs over 4294967295 are not supported",
+    );
+  },
+);
