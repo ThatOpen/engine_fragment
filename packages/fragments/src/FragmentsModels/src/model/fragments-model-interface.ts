@@ -42,7 +42,7 @@ export type DrawChunk = {
 export interface IModelData<Async extends boolean> {
   getSpatialStructure(): Promisify<SpatialTreeItem, Async>;
   getCategories(): Promisify<string[], Async>;
-  getMetadata<T extends Record<string, any>>(): Promisify<T, Async>;
+  getMetadata<T extends Record<string, any>>(): Promisify<T | null, Async>;
   getCRS(): Promisify<CRSData | null, Async>;
   getMaxLocalId(): Promisify<number, Async>;
   getLocalIds(): Promisify<number[], Async>;
@@ -94,6 +94,11 @@ export interface IRawModelData<Async extends boolean> {
   getItemsIds(): Promisify<number[], Async>;
   getItems(ids?: Iterable<number>): Promisify<Map<number, RawItemData>, Async>;
   getRelations(ids?: number[]): Promisify<Map<number, RawRelationData>, Async>;
+  getGlobalTransformsIdsOfItems(ids: number[]): Promisify<number[], Async>;
+  /**
+   * @deprecated Misspelled. Use
+   * {@link IRawModelData.getGlobalTransformsIdsOfItems} instead.
+   */
   getGlobalTranformsIdsOfItems(ids: number[]): Promisify<number[], Async>;
 }
 

@@ -3,13 +3,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FragmentsModels } from "./index";
 import { MultiThreadingRequestClass } from "./src/model/model-types";
 
-// Delivers every message synchronously, so whatever the main thread does with
+// Delivers every message in a microtask, so whatever the main thread does with
 // one is promise callbacks only, all settled before the next macrotask.
-function SyncMessageChannel() {
-  const port1: any = { onmessage: null };
-  const port2: any = { onmessage: null };
-  port1.postMessage = (data: any) => port2.onmessage?.({ data });
-  port2.postMessage = (data: any) => port1.onmessage?.({ data });
+function MicrotaskMessageChannel() {
+  const port1: any = { onmessage: null, close() {} };
+  const port2: any = { onmessage: null, close() {} };
+  port1.postMessage = (data: any) =>
+    queueMicrotask(() => port2.onmessage?.({ data }));
+  port2.postMessage = (data: any) =>
+    queueMicrotask(() => port1.onmessage?.({ data }));
   return { port1, port2 };
 }
 
@@ -44,7 +46,7 @@ describe("a request from the worker of a disposed model", () => {
   beforeEach(() => {
     workers.length = 0;
     vi.stubGlobal("Worker", FakeWorker);
-    vi.stubGlobal("MessageChannel", SyncMessageChannel);
+    vi.stubGlobal("MessageChannel", MicrotaskMessageChannel);
   });
 
   afterEach(() => {
@@ -59,7 +61,7 @@ describe("a request from the worker of a disposed model", () => {
   test("does not start another worker", async () => {
     const fragments = new FragmentsModels("worker.mjs");
     fragments.settings.autoCoordinate = false;
-    await fragments.load(new Uint8Array([1, 2, 3]), {
+    const { _uid: uid } = await fragments.load(new Uint8Array([1, 2, 3]), {
       modelId: "model",
       raw: true,
     });
@@ -67,7 +69,7 @@ describe("a request from the worker of a disposed model", () => {
 
     workers[0].port.postMessage({
       class: MultiThreadingRequestClass.RECOMPUTE_MESHES,
-      modelId: "model",
+      uid,
       list: [],
       requestId: 0,
     });

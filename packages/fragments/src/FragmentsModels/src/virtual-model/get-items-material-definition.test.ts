@@ -3,6 +3,7 @@ import path from "node:path";
 import pako from "pako";
 import { describe, expect, test } from "vitest";
 import { VirtualFragmentsModel } from "./virtual-fragments-model";
+import { ModelUid } from "../model/model-types";
 
 /**
  * getItemsMaterialDefinition used to read `meshes.samples(itemIndex)`, i.e. a
@@ -20,7 +21,7 @@ const fixture = path.resolve(
 function loadModel() {
   const data = pako.inflate(new Uint8Array(readFileSync(fixture)));
   const model = new VirtualFragmentsModel(
-    "get-items-material-definition-test",
+    1 as ModelUid,
     data as any,
     undefined as any,
   );

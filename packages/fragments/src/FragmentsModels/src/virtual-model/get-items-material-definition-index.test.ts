@@ -7,6 +7,7 @@ import { EditRequestType } from "../../../Utils";
 import { MaterialDefinition } from "../model/model-types";
 import { ParserHelper } from "../utils/geometry/parser-helper";
 import { VirtualFragmentsModel } from "./virtual-fragments-model";
+import { ModelUid } from "../model/model-types";
 
 /**
  * getItemsMaterialDefinition reads the samples of the items it is asked for
@@ -25,7 +26,7 @@ function loadModel(fixture: string) {
   );
   const data = pako.inflate(new Uint8Array(readFileSync(file)));
   return new VirtualFragmentsModel(
-    `material-index-${fixture}`,
+    1 as ModelUid,
     data as any,
     undefined as any,
   );

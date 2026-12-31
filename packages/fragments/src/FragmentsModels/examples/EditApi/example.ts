@@ -387,8 +387,8 @@ const editMetadata = async () => {
   // Define edit requests
   const requests: FRAGS.EditRequest[] = [];
 
-  // Get the metadata and edit it
-  const metadata = await model.getMetadata();
+  // Get the metadata and edit it (null if the model was saved without any)
+  const metadata = (await model.getMetadata()) ?? {};
   metadata.newMetadataAttribute = "newMetadataAttribute";
   requests.push({
     type: FRAGS.EditRequestType.UPDATE_METADATA,
@@ -935,7 +935,7 @@ const deleteItems = async () => {
   const itemIds = Array.from(items.keys());
   const firstItemId = itemIds[0];
   const secondItemId = itemIds[1];
-  const gtIds = await model.getGlobalTranformsIdsOfItems([firstItemId]);
+  const gtIds = await model.getGlobalTransformsIdsOfItems([firstItemId]);
 
   requests.push({
     type: FRAGS.EditRequestType.DELETE_ITEM,
