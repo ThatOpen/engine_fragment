@@ -220,10 +220,11 @@ export class SingleThreadedFragmentsModel implements IFragmentsModel<false> {
   }
 
   /**
-   * Get the metadata of the model.
+   * Get the metadata of the model. Returns null if the model was saved without
+   * metadata.
    */
   getMetadata<T extends Record<string, any> = Record<string, any>>() {
-    return this._virtualModel.getMetadata() as T;
+    return this._virtualModel.getMetadata() as T | null;
   }
 
   /**
@@ -465,8 +466,16 @@ export class SingleThreadedFragmentsModel implements IFragmentsModel<false> {
    * Gets the global transforms IDs of the items of the model.
    * @param ids - The local IDs of the items to get the global transforms IDs of.
    */
+  getGlobalTransformsIdsOfItems(ids: number[]) {
+    return this._virtualModel.getGlobalTransformsIdsOfItems(ids);
+  }
+
+  /**
+   * @deprecated Misspelled. Use
+   * {@link SingleThreadedFragmentsModel.getGlobalTransformsIdsOfItems} instead.
+   */
   getGlobalTranformsIdsOfItems(ids: number[]) {
-    return this._virtualModel.getGlobalTranformsIdsOfItems(ids);
+    return this.getGlobalTransformsIdsOfItems(ids);
   }
 
   // ---------------------------------------------------------------------

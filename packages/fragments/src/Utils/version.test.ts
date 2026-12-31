@@ -44,7 +44,7 @@ test(
     const metadata = model.getMetadata();
     await expectProvenance(metadata);
     // The pre-existing metadata keys must still be there.
-    expect(metadata.schema).toContain("IFC");
+    expect(metadata?.schema).toContain("IFC");
     expect(metadata).toHaveProperty("names");
     expect(metadata).toHaveProperty("descriptions");
     model.dispose();

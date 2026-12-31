@@ -196,7 +196,7 @@ export class VirtualPropertiesController {
     return this._model.maxLocalId();
   }
 
-  getMetadata() {
+  getMetadata(): Record<string, any> | null {
     const metadata = this._model.metadata();
     if (!metadata) {
       return null;
