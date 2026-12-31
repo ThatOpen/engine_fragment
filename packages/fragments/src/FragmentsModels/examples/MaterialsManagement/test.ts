@@ -95,7 +95,7 @@ const model = await fragments.load(buffer, { modelId: "example" });
 // It uniquely identifies an item within Fragments Model
 // We will assign the localId a value based on the result given by the raycasting
 let localId: number | null = null;
-let previousDefinition: FRAGS.MaterialDefinition | null = null;
+let previousDefinition: FRAGS.HighlightDefinition | null = null;
 
 /* MD
   :::info What is a material definition?
@@ -109,12 +109,12 @@ let previousDefinition: FRAGS.MaterialDefinition | null = null;
 
 // Asynchronously retrieves and stores the previous material definition for a given local ID.
 // This function checks if a `localId` is defined. If so, it fetches the material definition
-// associated with the `localId` using the `model.getHighlight` method. The retrieved material
+// associated with the `localId` using the `model.getItemsHighlight` method. The retrieved material
 // definition is then stored in the `previousDefinition` variable. If no material definition
 // is found, `previousDefinition` is set to `null`.
 const storePreviousDefinition = async () => {
   if (!localId) return;
-  const [materialDefinition] = await model.getHighlight([localId]);
+  const [materialDefinition] = await model.getItemsHighlight([localId]);
   previousDefinition = materialDefinition ?? null;
 };
 

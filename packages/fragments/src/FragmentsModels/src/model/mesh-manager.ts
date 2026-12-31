@@ -5,12 +5,17 @@ import {
   ObjectClass,
   CurrentLod,
   BIMMesh,
+  ModelUid,
+  CreateTileRequest,
+  TileRequest,
+  UpdateTileRequest,
 } from "./model-types";
 import { FragmentsModel } from "./fragments-model";
 import { DataMap } from "../../../Utils";
 import { RequestsManager } from "./requests-manager";
 import { LODManager } from "./lod-manager";
 import { LODMesh } from "../lod";
+import type { Cloned } from "../multithreading/cloned";
 
 /**
  * Since three r185, `updateWorldMatrix()` only recomputes an object whose
@@ -37,7 +42,7 @@ function updateTileWorldMatrix(
 
 type FenceWaiter = {
   /** Per model, the seq of the refresh whose FINISH is still missing. */
-  views: Map<string, number>;
+  views: Map<ModelUid, number>;
   resolve: () => void;
 };
 
@@ -54,6 +59,13 @@ export class MeshManager {
    * model is fully loaded.
    */
   readonly list = new DataMap<string, FragmentsModel>();
+
+  // The same models by uid, which is what the workers' messages carry. A
+  // modelId can be reused by a newer model before a disposed one's last
+  // messages arrive, a uid can't.
+  private readonly _models = new Map<ModelUid, FragmentsModel>();
+  private _lastUid = 0;
+
   readonly materials = new MaterialManager();
   readonly lod = new LODManager(this.materials);
   readonly requests = new RequestsManager();
@@ -93,17 +105,21 @@ export class MeshManager {
    * instance, which shares the seq counter) went out after the refresh:
    * no FINISH this instance receives ever carries that seq (#341).
    */
-  private readonly _viewSeq = new Map<string, number>();
-  private readonly _finishSeq = new Map<string, number>();
+  private readonly _viewSeq = new Map<ModelUid, number>();
+  private readonly _finishSeq = new Map<ModelUid, number>();
 
   private _onUpdate: () => void;
 
   constructor(onUpdate: () => void) {
     this._onUpdate = onUpdate;
-    this.requests.onFinish = (seq, modelId) => this.handleFinish(seq, modelId);
-    this.list.onItemDeleted.add((modelId) => {
-      this._viewSeq.delete(modelId);
-      this._finishSeq.delete(modelId);
+    this.requests.onFinish = (seq, uid) => this.handleFinish(seq, uid);
+    // Covers models put in the list directly instead of through _add().
+    const register = ({ value }: { value: FragmentsModel }) => {
+      this._models.set(value._uid, value);
+    };
+    this.list.onItemSet.add(register);
+    this.list.onItemUpdated.add(register);
+    this.list.onItemDeleted.add(() => {
       this.finishEmptyScene();
       this.resolveReadyWaiters();
     });
@@ -115,12 +131,51 @@ export class MeshManager {
   }
 
   /**
-   * Records that a REFRESH_VIEW with `seq` was sent for `modelId`. The
-   * worker answers every refresh with a FINISH once that view is done
+   * Records that a REFRESH_VIEW with `seq` was sent for the model `uid`.
+   * The worker answers every refresh with a FINISH once that view is done
    * (right away if it was already), so fences wait for it.
    */
-  viewDispatched(modelId: string, seq: number | undefined) {
-    if (typeof seq === "number") this._viewSeq.set(modelId, seq);
+  viewDispatched(uid: ModelUid, seq: number | undefined) {
+    if (typeof seq === "number") this._viewSeq.set(uid, seq);
+  }
+
+  /**
+   * Internal method to get a uid for a new model. Don't use this directly.
+   */
+  _newUid() {
+    return ++this._lastUid as ModelUid;
+  }
+
+  /**
+   * Internal method to register a model. Don't use this directly.
+   */
+  _add(model: FragmentsModel) {
+    this._models.set(model._uid, model);
+    this.list.set(model.modelId, model);
+  }
+
+  /**
+   * Internal method to unregister a model. Its {@link list} entry is only
+   * removed while it is still this model's. Don't use this directly.
+   */
+  _remove(model: FragmentsModel) {
+    this._models.delete(model._uid);
+    this._viewSeq.delete(model._uid);
+    this._finishSeq.delete(model._uid);
+    if (this.list.get(model.modelId) === model) {
+      this.list.delete(model.modelId);
+    } else {
+      // No list event to do it: fences don't wait for this model anymore.
+      this.resolveReadyWaiters();
+    }
+  }
+
+  /**
+   * Internal method to get a registered model by its uid. Don't use this
+   * directly.
+   */
+  _get(uid: ModelUid) {
+    return this._models.get(uid);
   }
 
   /**
@@ -145,9 +200,9 @@ export class MeshManager {
   async forceUpdateFinish() {
     // Models whose last view has not been answered yet. Models with no
     // refresh in flight have nothing to finish and are not waited on.
-    const views = new Map<string, number>();
-    for (const [modelId, seq] of this._viewSeq) {
-      if ((this._finishSeq.get(modelId) ?? 0) < seq) views.set(modelId, seq);
+    const views = new Map<ModelUid, number>();
+    for (const [uid, seq] of this._viewSeq) {
+      if ((this._finishSeq.get(uid) ?? 0) < seq) views.set(uid, seq);
     }
     const waiter: FenceWaiter = { views, resolve: () => {} };
     // No refresh is waiting for its FINISH: nothing to wait for. Drain
@@ -163,9 +218,9 @@ export class MeshManager {
   }
 
   private isSettled(waiter: FenceWaiter) {
-    for (const [modelId, seq] of waiter.views) {
-      if (!this.list.has(modelId)) continue;
-      if ((this._finishSeq.get(modelId) ?? 0) < seq) return false;
+    for (const [uid, seq] of waiter.views) {
+      if (!this._models.has(uid)) continue;
+      if ((this._finishSeq.get(uid) ?? 0) < seq) return false;
     }
     return true;
   }
@@ -190,10 +245,10 @@ export class MeshManager {
    * has now settled, draining the request queue first so the visual
    * effects are on screen by the time the awaiter wakes up.
    */
-  private handleFinish(seq: number | undefined, modelId?: string) {
-    if (typeof seq === "number" && modelId !== undefined) {
-      if (seq > (this._finishSeq.get(modelId) ?? 0)) {
-        this._finishSeq.set(modelId, seq);
+  private handleFinish(seq: number | undefined, uid?: ModelUid) {
+    if (typeof seq === "number" && uid !== undefined) {
+      if (seq > (this._finishSeq.get(uid) ?? 0)) {
+        this._finishSeq.set(uid, seq);
       }
     }
     // Drain on every FINISH, whether or not anyone is awaiting a
@@ -248,34 +303,33 @@ export class MeshManager {
     }
   }
 
-  private setTileData(mesh: BIMMesh, request: any) {
+  private setTileData(mesh: BIMMesh, request: Cloned<CreateTileRequest>) {
     const { tileId, itemId, matrix, aabb } = request;
     this.setMeshData(mesh, tileId, itemId, matrix);
     this.setupBoundings(mesh, aabb);
     this.updateStatus(mesh, request);
   }
 
-  private processTileRequest(request: any) {
-    const { tileRequestClass, tileId, modelId } = request;
-    const model = this.list.get(modelId);
+  private processTileRequest(request: Cloned<TileRequest>) {
+    const model = this._models.get(request.uid);
     if (!model) return;
-    if (tileRequestClass === TileRequestClass.CREATE) {
+    if (request.tileRequestClass === TileRequestClass.CREATE) {
       if (request.objectClass === undefined) return;
       const tile = this.create(request);
       this.setTileData(tile, request);
       // A CREATE for a tile id still on main replaces that tile.
-      this.untrackTileItems(model, model.tiles.get(tileId));
+      this.untrackTileItems(model, model.tiles.get(request.tileId));
       const localIds = this.toLocalIds(request.localIds);
       tile.userData.itemIds = localIds;
       this.trackVisibleItems(model, localIds, true);
       model.tiles.set(tile.userData.tileId, tile);
-    } else if (tileRequestClass === TileRequestClass.DELETE) {
-      this.untrackTileItems(model, model.tiles.get(tileId));
-      model.tiles.delete(tileId);
-    } else if (tileRequestClass === TileRequestClass.UPDATE) {
-      const tileObject = model.tiles.get(tileId);
+    } else if (request.tileRequestClass === TileRequestClass.DELETE) {
+      this.untrackTileItems(model, model.tiles.get(request.tileId));
+      model.tiles.delete(request.tileId);
+    } else if (request.tileRequestClass === TileRequestClass.UPDATE) {
+      const tileObject = model.tiles.get(request.tileId);
       if (tileObject) this.updateStatus(tileObject, request);
-    } else if (tileRequestClass === TileRequestClass.FINISH) {
+    } else if (request.tileRequestClass === TileRequestClass.FINISH) {
       model._finishProcessing();
     }
   }
@@ -324,7 +378,7 @@ export class MeshManager {
     }
   }
 
-  private createMesh(request: any) {
+  private createMesh(request: Cloned<CreateTileRequest>) {
     const { indices, positions, normals, itemIds, faceIds } = request;
     const geometry = new THREE.BufferGeometry();
     this.setIndex(geometry, indices);
@@ -336,16 +390,19 @@ export class MeshManager {
     return new THREE.Mesh(geometry, [material]);
   }
 
-  private setupBoundings(mesh: BIMMesh, aabb: any) {
+  private setupBoundings(mesh: BIMMesh, aabb: Cloned<THREE.Box3>) {
     const { geometry } = mesh;
-    const box = new THREE.Box3().copy(aabb);
+    // A copy without its prototype, see Cloned.
+    const box = new THREE.Box3();
+    box.min.copy(aabb.min);
+    box.max.copy(aabb.max);
     const sphere = new THREE.Sphere();
     box.getBoundingSphere(sphere);
     geometry.boundingBox = box;
     geometry.boundingSphere = sphere;
   }
 
-  private create(request: any): BIMMesh {
+  private create(request: Cloned<CreateTileRequest>): BIMMesh {
     if (request.objectClass === ObjectClass.SHELL)
       return this.createMesh(request);
     if (request.objectClass === ObjectClass.LINE) {
@@ -357,7 +414,10 @@ export class MeshManager {
     );
   }
 
-  private updateStatus(mesh: BIMMesh, request: any) {
+  private updateStatus(
+    mesh: BIMMesh,
+    request: Cloned<CreateTileRequest | UpdateTileRequest>,
+  ) {
     const {
       tileData: { highlightData, visibilityData },
       currentLod,
@@ -517,7 +577,14 @@ export class MeshManager {
     return callback;
   }
 
-  private setMeshData(mesh: BIMMesh, tileId: any, itemId: any, matrix: any) {
+  private setMeshData(
+    mesh: BIMMesh,
+    tileId: number,
+    itemId: number | undefined,
+    copy: Cloned<THREE.Matrix4>,
+  ) {
+    // A copy without its prototype, see Cloned.
+    const matrix = new THREE.Matrix4().fromArray(copy.elements);
     mesh.userData = { tileId, itemId };
     mesh.matrixAutoUpdate = false;
     mesh.applyMatrix4(matrix);

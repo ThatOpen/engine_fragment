@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import Pako from "pako";
 import { MeshManager } from "./mesh-manager";
 import { ViewManager } from "./view-manager";
-import { MultiThreadingRequestClass, TileRequestClass } from "./model-types";
+import { ModelUid, MultiThreadingRequestClass, TileRequestClass } from "./model-types";
 import { VirtualFragmentsModel } from "../virtual-model/virtual-fragments-model";
 import { MultithreadingHelper } from "../multithreading/multithreading-helper";
 import { threadSeq } from "../multithreading/thread-seq";
@@ -30,7 +30,7 @@ const setup = async () => {
   const inbox: any[] = [];
   const toMain: any = {
     fetch: async () => {},
-    fetchMeshCompute: (_modelId: string, list: any[]) => meshes.requests.add(list),
+    fetchMeshCompute: (_uid: ModelUid, list: any[]) => meshes.requests.add(list),
   };
 
   const inflated = Pako.inflate(readFileSync(frag("school_arq")));
@@ -38,8 +38,8 @@ const setup = async () => {
     inflated.byteOffset,
     inflated.byteOffset + inflated.byteLength,
   );
-  const id = "arq";
-  const worker = new VirtualFragmentsModel(id, data, toMain, {
+  const uid = 1 as ModelUid;
+  const worker = new VirtualFragmentsModel(uid, data, toMain, {
     multithreading: { meshConnectionThreshold: 0, meshConnectionRate: 1e6 },
   });
   await worker.setupData();
@@ -48,7 +48,8 @@ const setup = async () => {
   tiles._params.updateSamples = tiles._sampleAmount;
 
   const main: any = {
-    modelId: id,
+    _uid: uid,
+    modelId: "arq",
     object: new THREE.Object3D(),
     box: tiles._boxes.fullBox.clone(),
     graphicsQuality: 0,
@@ -62,7 +63,7 @@ const setup = async () => {
     },
     _finishProcessing() {},
   };
-  meshes.list.set(id, main);
+  meshes._add(main);
 
   const camera = new THREE.PerspectiveCamera(60, 1.5, 0.01, 1e7);
   const view = new ViewManager();
@@ -103,7 +104,7 @@ const setup = async () => {
   // A pick for hover snapping, as in the report.
   const execute = () =>
     main.threads.fetch(
-      MultithreadingHelper.getExecuteRequest(id, "getLocalIdsFromItemIds", [[1]]),
+      MultithreadingHelper.getExecuteRequest(uid, "getLocalIdsFromItemIds", [[1]]),
     );
 
   // Settle the initial view.
@@ -113,7 +114,7 @@ const setup = async () => {
   await run(20);
   await initial;
 
-  const finishSeq = () => (meshes as any)._finishSeq.get(id) as number;
+  const finishSeq = () => (meshes as any)._finishSeq.get(uid) as number;
 
   return {
     meshes,
@@ -170,9 +171,10 @@ describe("update(true) with a request that produces no FINISH (#341)", () => {
 
   test("the fence still waits for the forced refresh's own FINISH", async () => {
     const meshes = new MeshManager(() => {});
-    meshes.list.set("a", { _finishProcessing() {} } as any);
+    const uid = 1 as ModelUid;
+    meshes._add({ _uid: uid, modelId: "a", _finishProcessing() {} } as any);
     const seq = MultithreadingHelper.nextSeq();
-    meshes.viewDispatched("a", seq);
+    meshes.viewDispatched(uid, seq);
     MultithreadingHelper.nextSeq();
     let resolved = false;
     const fence = meshes.forceUpdateFinish().then(() => {
@@ -181,7 +183,7 @@ describe("update(true) with a request that produces no FINISH (#341)", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(resolved).toBe(false);
     meshes.requests.add([
-      { modelId: "a", tileRequestClass: TileRequestClass.FINISH, seq },
+      { uid, tileRequestClass: TileRequestClass.FINISH, seq },
     ]);
     await fence;
     expect(resolved).toBe(true);

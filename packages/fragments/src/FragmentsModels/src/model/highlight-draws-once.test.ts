@@ -7,6 +7,7 @@ import { VirtualFragmentsModel } from "../virtual-model/virtual-fragments-model"
 import { CameraUtils } from "../utils/geometry/camera-utils";
 import { MeshManager } from "./mesh-manager";
 import { LODMesh } from "../lod";
+import { ModelUid } from "./model-types";
 
 /**
  * Regression test for https://github.com/ThatOpen/engine_fragment/issues/318.
@@ -31,10 +32,14 @@ const frag = (name: string) =>
     new URL(`../../../../../../resources/frags/${name}`, import.meta.url),
   );
 
+const uid = 1 as ModelUid;
+
 const load = async (name: string) => {
   const meshes = new MeshManager(() => {});
   const tiles = new Map<number, THREE.Mesh>();
-  meshes.list.set("m", {
+  meshes._add({
+    _uid: uid,
+    modelId: "m",
     tiles,
     visibleItems: new Set<number>(),
     _finishProcessing() {},
@@ -43,7 +48,7 @@ const load = async (name: string) => {
   const connection: any = {
     fetch: async (request: any) =>
       meshes.requests.handleRequest(meshes, request),
-    fetchMeshCompute: (_modelId: string, list: any[]) =>
+    fetchMeshCompute: (_uid: ModelUid, list: any[]) =>
       meshes.requests.add(list),
   };
 
@@ -52,7 +57,7 @@ const load = async (name: string) => {
     inflated.byteOffset,
     inflated.byteOffset + inflated.byteLength,
   );
-  const model = new VirtualFragmentsModel("m", data, connection, {
+  const model = new VirtualFragmentsModel(uid, data, connection, {
     multithreading: { meshConnectionThreshold: 0, meshConnectionRate: 0 },
   });
   await model.setupData();

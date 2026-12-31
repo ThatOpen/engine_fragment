@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import Pako from "pako";
 import { VirtualFragmentsModel } from "../virtual-fragments-model";
+import { ModelUid } from "../../model/model-types";
 
 // Tile generation used to yield the worker with setTimeout(0) about twenty
 // times per model. Browsers clamp nested timers to 4 ms, so every load waited
@@ -23,7 +24,7 @@ const model = (name: string) => {
     inflated.byteOffset,
     inflated.byteOffset + inflated.byteLength,
   );
-  return new VirtualFragmentsModel("m", data, connection, {
+  return new VirtualFragmentsModel(1 as ModelUid, data, connection, {
     multithreading: { meshConnectionThreshold: 0, meshConnectionRate: 0 },
   });
 };

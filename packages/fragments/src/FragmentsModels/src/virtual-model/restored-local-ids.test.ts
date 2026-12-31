@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import { Model } from "../../../Schema";
 import { EditRequest, EditRequestType } from "../../../Utils";
 import { VirtualFragmentsModel } from "./virtual-fragments-model";
+import { ModelUid } from "../model/model-types";
 
 /**
  * A stored session is restored with `setRequests()`, and its requests carry
@@ -21,7 +22,7 @@ const fragPath = fileURLToPath(
 const connection: any = { fetch: async () => {}, fetchMeshCompute: () => {} };
 
 const open = async (data: ArrayBuffer) => {
-  const model = new VirtualFragmentsModel("m", data, connection, {
+  const model = new VirtualFragmentsModel(1 as ModelUid, data, connection, {
     multithreading: { meshConnectionThreshold: 0, meshConnectionRate: 0 },
   });
   await model.setupData();

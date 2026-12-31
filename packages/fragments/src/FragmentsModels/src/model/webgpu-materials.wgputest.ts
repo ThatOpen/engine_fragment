@@ -11,6 +11,7 @@ import { describe, it, expect } from "vitest";
 import * as THREE from "three";
 import { LodNodeMaterial } from "../lod/lod-node-material";
 import { targetAwareMRT } from "./target-aware-mrt";
+import { ModelUid } from "./model-types";
 
 describe("materials under three.webgpu", () => {
   it("this build IS webgpu and does NOT carry the GLSL utilities", () => {
@@ -71,7 +72,7 @@ describe("materials under three.webgpu", () => {
     // shows up as this test, not as the whole file.
     const { MaterialManager } = await import("./material-manager");
     const manager = new MaterialManager();
-    manager.addDefinitions("m", [
+    manager.addDefinitions(1 as ModelUid, [
       {
         color: new THREE.Color(0xff0000),
         renderedFaces: 0,
@@ -80,19 +81,19 @@ describe("materials under three.webgpu", () => {
       } as any,
     ]);
     const lod = manager.getFromRequest({
-      modelId: "m",
+      uid: 1 as ModelUid,
       objectClass: 0, // ObjectClass.LINE
       currentLod: 1, // CurrentLod.WIRES
       material: 0,
-    }) as any;
+    } as any) as any;
     expect(lod.isLodNodeMaterial).toBe(true);
 
     const shell = manager.getFromRequest({
-      modelId: "m",
+      uid: 1 as ModelUid,
       objectClass: 1, // ObjectClass.SHELL
       currentLod: 0, // CurrentLod.GEOMETRY
       material: 0,
-    }) as any;
+    } as any) as any;
     expect(shell.isMeshLambertMaterial).toBe(true);
     expect(shell.mrtNode).toBeInstanceOf((THREE as any).MRTNode);
     expect(Object.keys(shell.mrtNode.outputNodes).sort()).toEqual([

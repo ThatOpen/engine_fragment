@@ -3,15 +3,20 @@ import { isThreeWebGPUBuild, threeWebGPUExport } from "./three-runtime";
 import { LineMaterialParameters } from "three/examples/jsm/lines/LineMaterial.js";
 import {
   ObjectClass,
+  HighlightDefinition,
   MaterialDefinition,
   CurrentLod,
   BIMMesh,
   BIMMaterial,
   MaterialData,
+  ModelUid,
+  CreateTileRequest,
+  UpdateTileRequest,
 } from "./model-types";
 import { CRC } from "../utils";
 import { LodMaterial, LodNodeMaterial } from "../lod";
 import { DataMap } from "../../../Utils";
+import type { Cloned } from "../multithreading/cloned";
 import {
   installCaptureEmission,
   setCaptureEmission,
@@ -64,6 +69,12 @@ const GHOST_TEX_WIDTH = 2048;
  */
 const isWebGPUBuild = isThreeWebGPUBuild;
 
+// The tile a material is for.
+type TileRequest = Cloned<CreateTileRequest | UpdateTileRequest>;
+
+// What a tile's material depends on, besides its definition.
+type MaterialKey = Pick<TileRequest, "uid" | "objectClass" | "currentLod">;
+
 export class MaterialManager {
   readonly list = new DataMap<number, BIMMaterial>();
 
@@ -77,26 +88,47 @@ export class MaterialManager {
    */
   private _captureEmission = false;
 
-  private readonly _ghost = new Map<string, GhostRecord>();
+  private readonly _ghost = new Map<ModelUid, GhostRecord>();
 
-  private readonly _modelMaterialMapping = new Map<string, Set<number>>();
-  private readonly _definitions = new Map<string, MaterialDefinition[]>();
+  private readonly _modelMaterialMapping = new Map<ModelUid, Set<number>>();
+  private readonly _definitions = new Map<ModelUid, HighlightDefinition[]>();
   private readonly _idGenerator = new CRC();
   private readonly white = 0xffffffff;
 
+  /**
+   * Definitions reach the main thread as copies without their prototypes, so
+   * their color is no longer a THREE.Color, though it keeps `isColor`. Its
+   * components are already linear: the worker converted them from sRGB.
+   */
+  static restoreColor(
+    definition: Cloned<MaterialDefinition>,
+  ): MaterialDefinition;
+  static restoreColor(
+    definition: Cloned<HighlightDefinition>,
+  ): HighlightDefinition;
+  static restoreColor(
+    definition: Cloned<HighlightDefinition>,
+  ): HighlightDefinition {
+    // A highlight that keeps the item's color has none to restore.
+    if (!definition.color) return definition as HighlightDefinition;
+    const { r, g, b } = definition.color;
+    return { ...definition, color: new THREE.Color(r, g, b) };
+  }
+
+  /**
+   * Rebuilds the colors of the definitions in place. A color without
+   * `isColor` is read as sRGB, one copied from a THREE.Color as linear.
+   * @deprecated Use {@link MaterialManager.restoreColor} instead, which
+   * returns a new definition.
+   */
   static resetColors(definitions: MaterialDefinition[]) {
     for (const definition of definitions) {
-      if (!(definition && definition.color)) continue;
+      if (!definition?.color) continue;
       const { color } = definition;
-      if (color.isColor) continue;
-      const { r, g, b } = color;
-      // IFC colors are stored in sRBG color space
-      definition.color = new THREE.Color().setRGB(
-        r,
-        g,
-        b,
-        THREE.SRGBColorSpace
-      );
+      if (color instanceof THREE.Color) continue;
+      const { color: restored } = MaterialManager.restoreColor(definition);
+      const { isColor } = color as Cloned<THREE.Color>;
+      definition.color = isColor ? restored : restored.convertSRGBToLinear();
     }
   }
 
@@ -147,8 +179,8 @@ export class MaterialManager {
    * live material of the model (installing the inert ghost injection on its
    * SHELL materials); materials created afterwards are linked in `new`.
    */
-  private ghostRecord(modelId: string): GhostRecord {
-    let rec = this._ghost.get(modelId);
+  private ghostRecord(uid: ModelUid): GhostRecord {
+    let rec = this._ghost.get(uid);
     if (!rec) {
       rec = {
         texture: null,
@@ -161,8 +193,8 @@ export class MaterialManager {
         uniforms: new Set(),
         lodMaterials: new Set(),
       };
-      this._ghost.set(modelId, rec);
-      const ids = this._modelMaterialMapping.get(modelId);
+      this._ghost.set(uid, rec);
+      const ids = this._modelMaterialMapping.get(uid);
       if (ids) {
         for (const id of ids) {
           const material = this.list.get(id);
@@ -243,8 +275,8 @@ export class MaterialManager {
    * model. The caller (FragmentsModel.setGhostItems) converts localId to
    * itemId first.
    */
-  setGhostItems(modelId: string, itemIds: Iterable<number>, invert = false) {
-    const rec = this.ghostRecord(modelId);
+  setGhostItems(uid: ModelUid, itemIds: Iterable<number>, invert = false) {
+    const rec = this.ghostRecord(uid);
 
     let max = -1;
     const ids: number[] = [];
@@ -282,8 +314,8 @@ export class MaterialManager {
    * remains ghosted the overlay disables itself. The caller
    * (FragmentsModel.unsetGhostItems) converts localId to itemId first.
    */
-  unsetGhostItems(modelId: string, itemIds: Iterable<number>) {
-    const rec = this._ghost.get(modelId);
+  unsetGhostItems(uid: ModelUid, itemIds: Iterable<number>) {
+    const rec = this._ghost.get(uid);
     if (!rec || !rec.texture) return;
 
     const list: number[] = [];
@@ -343,9 +375,9 @@ export class MaterialManager {
     }
   }
 
-  /** Clears the ghost overlay of `modelId`, restoring the full material. */
-  clearGhost(modelId: string) {
-    const rec = this._ghost.get(modelId);
+  /** Clears the ghost overlay of the model `uid`, restoring the full material. */
+  clearGhost(uid: ModelUid) {
+    const rec = this._ghost.get(uid);
     if (!rec) return;
     rec.enabled = false;
     rec.invert = false;
@@ -355,14 +387,14 @@ export class MaterialManager {
     for (const m of rec.lodMaterials) this.setLodGhost(m, false);
   }
 
-  dispose(modelId: string) {
-    this._definitions.delete(modelId);
-    const ghost = this._ghost.get(modelId);
+  dispose(uid: ModelUid) {
+    this._definitions.delete(uid);
+    const ghost = this._ghost.get(uid);
     if (ghost) {
       ghost.texture?.dispose();
-      this._ghost.delete(modelId);
+      this._ghost.delete(uid);
     }
-    const ids = this._modelMaterialMapping.get(modelId);
+    const ids = this._modelMaterialMapping.get(uid);
     if (!ids) return;
     for (const id of ids) {
       const material = this.list.get(id);
@@ -370,33 +402,32 @@ export class MaterialManager {
       material.dispose();
       this.list.delete(id);
     }
-    this._modelMaterialMapping.delete(modelId);
+    this._modelMaterialMapping.delete(uid);
   }
 
   /**
-   * Release a model's slot in the per-model definitions and mapping tables
-   * without disposing the underlying THREE materials in `list`. Used by
-   * `editor.save()` so a fresh model can register under the same modelId
-   * while the outgoing model's tiles still render normally.
+   * @deprecated Does nothing. Each model has its own slot, even among models
+   * that share a modelId, so there is none to release before loading a
+   * modelId again. {@link FragmentsModel.dispose} frees the model's slot.
    */
-  releaseModelSlot(modelId: string) {
-    this._definitions.delete(modelId);
-    this._modelMaterialMapping.delete(modelId);
-  }
+  releaseModelSlot(_modelId: string) {}
 
-  get(data: MaterialDefinition, request: any) {
-    const { modelId, objectClass, currentLod, templateId } = request;
-    if (!(modelId && objectClass !== undefined && currentLod !== undefined)) {
+  get(data: MaterialDefinition, request: MaterialKey) {
+    const { uid, objectClass, currentLod } = request;
+    if (
+      uid === undefined ||
+      objectClass === undefined ||
+      currentLod === undefined
+    ) {
       throw new Error(
         "Fragments: material definition information is missing to create the material."
       );
     }
 
     this._idGenerator.fromMaterialData({
-      modelId,
+      uid,
       objectClass,
       currentLod,
-      templateId,
       ...data,
     });
 
@@ -412,25 +443,25 @@ export class MaterialManager {
    * ones the worker has reclaimed (see #299) and are replaced.
    */
   addDefinitions(
-    modelID: string,
-    materials: MaterialDefinition[],
+    uid: ModelUid,
+    materials: HighlightDefinition[],
     firstId?: number,
   ) {
-    const definitions = this._definitions.get(modelID);
+    const definitions = this._definitions.get(uid);
     if (definitions) {
       if (firstId !== undefined && firstId < definitions.length) {
         definitions.length = firstId;
       }
       definitions.push(...materials);
     } else {
-      this._definitions.set(modelID, materials);
+      this._definitions.set(uid, materials);
     }
   }
 
-  createHighlights(mesh: BIMMesh, request: any) {
+  createHighlights(mesh: BIMMesh, request: TileRequest) {
     const {
       tileData: { highlightData, highlightIds },
-      modelId,
+      uid,
       material: index,
     } = request;
 
@@ -438,8 +469,10 @@ export class MaterialManager {
     const materials = (mesh.material as THREE.Material[]).slice(0, 2);
     const localMap = new Map<number, number>();
 
-    const materialDefinitions = this._definitions.get(modelId);
-    if (!materialDefinitions) return materials;
+    const materialDefinitions = this._definitions.get(uid);
+    if (!materialDefinitions || !highlightData || !highlightIds) {
+      return materials;
+    }
 
     for (let i = 0; i < highlightData.position.length; i++) {
       const highlightIndex = highlightIds[i];
@@ -464,11 +497,14 @@ export class MaterialManager {
   getHighlightProps(
     highlightIndex: number,
     originalIndex: number,
-    modelId: string,
+    uid: ModelUid,
   ) {
-    const materialDefinitions = this._definitions.get(modelId);
+    const materialDefinitions = this._definitions.get(uid);
     if (!materialDefinitions) return undefined;
-    const originalDefinition = materialDefinitions[originalIndex];
+    const originalDefinition = MaterialManager.modelMaterial(
+      materialDefinitions,
+      originalIndex,
+    );
     const newDefinition = materialDefinitions[highlightIndex];
     if (!newDefinition || !originalDefinition) return undefined;
     const {
@@ -489,10 +525,11 @@ export class MaterialManager {
     return combined;
   }
 
-  getFromRequest(request: any) {
-    const { material: index, modelId } = request;
-    const modelMaterials = this._definitions.get(modelId);
-    const definition = modelMaterials?.[index];
+  getFromRequest(request: TileRequest) {
+    const { material: index, uid } = request;
+    const modelMaterials = this._definitions.get(uid);
+    const definition =
+      modelMaterials && MaterialManager.modelMaterial(modelMaterials, index);
     if (!definition) {
       throw new Error(`Fragments: Missing mesh material for index ${index}`);
     }
@@ -500,7 +537,17 @@ export class MaterialManager {
     return material;
   }
 
-  private newLODMaterial(data: MaterialData, request: any) {
+  // A model's first definitions are its own materials, which tiles are drawn
+  // with, and they are complete. Only highlights, after them, may hold just
+  // some properties.
+  private static modelMaterial(
+    definitions: HighlightDefinition[],
+    index: number,
+  ) {
+    return definitions[index] as MaterialDefinition;
+  }
+
+  private newLODMaterial(data: MaterialData, request: MaterialKey) {
     const { data: definition } = data;
     const color = new THREE.Color(definition.color);
     if (request.currentLod === CurrentLod.WIRES) {
@@ -582,8 +629,8 @@ export class MaterialManager {
     return parameters;
   }
 
-  private new(data: MaterialDefinition, request: any) {
-    const { objectClass, templateId } = request;
+  private new(data: MaterialDefinition, request: MaterialKey) {
+    const { objectClass } = request;
     let material: BIMMaterial;
 
     if (objectClass === ObjectClass.SHELL) {
@@ -609,7 +656,8 @@ export class MaterialManager {
       material = lambert;
     } else if (objectClass === ObjectClass.LINE) {
       material = this.newLODMaterial(
-        { data, instancing: templateId !== undefined },
+        // No worker sends a templateId, so no tile is instanced.
+        { data, instancing: false },
         request
       );
     } else {
@@ -619,31 +667,34 @@ export class MaterialManager {
     // A material created for a model that has used the ghost (a tile loaded
     // while ghosting, a highlight material) joins its ghost state. Models
     // that never ghost get nothing installed.
-    const ghost = this._ghost.get(request.modelId);
+    const ghost = this._ghost.get(request.uid);
     if (ghost) this.linkGhost(ghost, material);
 
     return material;
   }
 
-  private addMaterialToModel(modelId: string, id: number) {
-    let modelMaterials = this._modelMaterialMapping.get(modelId);
+  private addMaterialToModel(uid: ModelUid, id: number) {
+    let modelMaterials = this._modelMaterialMapping.get(uid);
     if (!modelMaterials) {
       modelMaterials = new Set();
-      this._modelMaterialMapping.set(modelId, modelMaterials);
+      this._modelMaterialMapping.set(uid, modelMaterials);
     }
     modelMaterials.add(id);
   }
 
   private processHighlight(
     localMap: Map<number, number>,
-    highlightIndex: any,
-    materialDefinitions: MaterialDefinition[],
-    index: any,
-    request: any,
+    highlightIndex: number,
+    materialDefinitions: HighlightDefinition[],
+    index: number,
+    request: TileRequest,
     materials: THREE.Material[]
   ) {
     if (!localMap.has(highlightIndex)) {
-      const originalDefinition = materialDefinitions[index];
+      const originalDefinition = MaterialManager.modelMaterial(
+        materialDefinitions,
+        index,
+      );
       const newDefinition = materialDefinitions[highlightIndex];
       if (!newDefinition) {
         // Definitions arrive at once, tile updates wait in the requests
@@ -675,14 +726,14 @@ export class MaterialManager {
   private getUniqueMaterial(
     id: number,
     data: MaterialDefinition,
-    request: any
+    request: MaterialKey
   ) {
-    const modelId = request.modelId;
+    const uid = request.uid;
     const material = this.list.get(id);
     if (material) return material;
     const newMaterial = this.new(data, request);
     this.list.set(id, newMaterial);
-    this.addMaterialToModel(modelId, id);
+    this.addMaterialToModel(uid, id);
     return this.list.get(id)!;
   }
 }
