@@ -152,23 +152,33 @@ export class GeomsFbUtils {
     return transform;
   }
 
-  static matrixFromTransform(transform: RawTransformData) {
-    const localTransform = new THREE.Matrix4();
-    const [px, py, pz] = transform.position;
-    const [xx, xy, xz] = transform.xDirection;
-    const [yx, yy, yz] = transform.yDirection;
-    const vx = new THREE.Vector3(xx, xy, xz);
-    const vy = new THREE.Vector3(yx, yy, yz);
-    const { x: zx, y: zy, z: zz } = vx.cross(vy);
+  /** @param target The matrix to write into, to avoid creating one. */
+  static matrixFromTransform(
+    transform: RawTransformData,
+    target = new THREE.Matrix4(),
+  ) {
+    const { position, xDirection, yDirection } = transform;
+    // Read by index, as destructuring the arrays allocates in a hot loop
+    const px = position[0];
+    const py = position[1];
+    const pz = position[2];
+    const xx = xDirection[0];
+    const xy = xDirection[1];
+    const xz = xDirection[2];
+    const yx = yDirection[0];
+    const yy = yDirection[1];
+    const yz = yDirection[2];
+    const zx = xy * yz - xz * yy;
+    const zy = xz * yx - xx * yz;
+    const zz = xx * yy - xy * yx;
 
     // prettier-ignore
-    localTransform.fromArray([
-        xx, xy, xz, 0,
-        yx, yy, yz, 0,
-        zx, zy, zz, 0,
-        px, py, pz, 1
-      ]);
-    return localTransform;
+    return target.set(
+      xx, yx, zx, px,
+      xy, yy, zy, py,
+      xz, yz, zz, pz,
+      0, 0, 0, 1,
+    );
   }
 
   static bboxFromCircleExtrusion(data: RawCircleExtrusion) {
