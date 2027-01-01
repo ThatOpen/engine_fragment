@@ -15,7 +15,9 @@ export class ShellFace4 {
   private static i = new THREE.Vector3();
 
   private static _vecs = [this.a, this.b, this.c, this.d];
-  private static _convexIndices = [0, 1, 3, 3, 1, 2];
+  // Split along a-c, the diagonal that getIsConvex checks. A face with its
+  // inward corner at a or c passes that check, and b-d is outside of it (#385).
+  private static _convexIndices = [0, 1, 2, 0, 2, 3];
   private static readonly totalIncrease = 12;
   private static readonly indexIncrease = 6;
   private static readonly vertexIncrease = 4;
