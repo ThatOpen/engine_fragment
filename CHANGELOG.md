@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+* Faces with four points and one inward corner could be drawn with a triangle outside their outline, e.g. across a window opening. They are now split along the diagonal inside the face. Files do not need to be imported again.
+
 ## 3.6.2 (2026-12-09)
 
 ### Features
